@@ -1,4 +1,8 @@
 /data_preparation/reports/
+datasets
+datasets/
+runs/
+weights/
 
 # Byte-compiled / optimized / DLL files
 **__pycache__/
@@ -7,4 +11,3 @@
 
 # pycharm
 .idea/
-

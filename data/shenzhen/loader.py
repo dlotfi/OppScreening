@@ -1,0 +1,212 @@
+import os
+from typing import List
+
+import numpy as np
+import pandas as pd
+import torch
+from monai.data import MetaTensor
+from monai.transforms import SelectItemsd, ResampleToMatchd
+from monai.utils import convert_to_tensor, MetaKeys
+
+from data.loader import PartitionedDataLoader
+from data.shenzhen.transforms import MultiLabelToBinaryMaskd, RenameItemsd, \
+    FgBgThresholdToIndicesd, BinaryMaskToGlobalLabeld
+from data.transforms import DefaultInitTransformd, DefaultFinalTransformd, RandomPatchTransformd, SaveTransformd
+
+SHENZHEN_PANCREAS_CLASSES = {
+    "Normal": 0,
+    "PDAC": 1,
+    "Cystadenoma": 2,
+    "PNET": 3,
+    "SPT": 4,
+    "IPMN": 5,
+    "Other": 6
+}
+
+
+def _read_data_list(data_dir, metadata_path, split) -> List:
+    data_df = pd.read_csv(metadata_path, dtype={"ROIs": "string"})
+    data_df["ROIs"] = data_df["ROIs"].apply(lambda x: "" if pd.isna(x) else x)
+    ct_dir = os.path.join(data_dir, "CTs")
+    roi_dir = os.path.join(data_dir, "ROIs")
+    data = []
+    for _, row in data_df.iterrows():
+        if split != row["Split"]:
+            continue
+        assert row["ROIs"] or row["Category"] == "Normal", \
+            f"ROIs not found for {row['ExaminationNo']}"
+        data_item = {
+            "image": f'{ct_dir}/{row["ExaminationNo"]}.nii.gz',
+            "roi_a": f'{roi_dir}/{row["ExaminationNo"]}A.nii.gz' if "A" in row["ROIs"] else None,
+            "roi_p": f'{roi_dir}/{row["ExaminationNo"]}P.nii.gz' if "P" in row["ROIs"] else None,
+            "roi_d": f'{roi_dir}/{row["ExaminationNo"]}D.nii.gz' if "D" in row["ROIs"] else None,
+            "valid_rois": [phase in row["ROIs"] for phase in ("A", "P", "D")],
+            "category": SHENZHEN_PANCREAS_CLASSES[row["Category"]]
+        }
+        data.append(data_item)
+    return data
+
+
+def _add_zero_mask_like_image(data, missing_keys):
+    for key in missing_keys:
+        if "roi_" not in key:
+            continue
+        image = data["image"]
+        meta = {MetaKeys.ORIGINAL_CHANNEL_DIM: float('nan')}
+        data[key] = MetaTensor(torch.zeros_like(image), affine=image.affine, meta=meta)
+
+
+class ShenzhenTrainDataLoader(PartitionedDataLoader):
+    def __init__(self, cfg, logger, seed, debug=False):
+        self.data_dir = cfg.dataset.data_dir
+        self.metadata_path = cfg.dataset.metadata_path
+        transforms = [
+            DefaultInitTransformd(
+                keys=['image', 'roi_a', 'roi_p', 'roi_d'],
+                label_keys=['roi_a', 'roi_p', 'roi_d'],
+                spacing=cfg.preprocess.spacing,
+                orientation=cfg.preprocess.orientation,
+                missing_keys_handler=_add_zero_mask_like_image,
+                image_only=not debug
+            ),
+            ResampleToMatchd(
+                keys=['roi_a', 'roi_p', 'roi_d'],
+                key_dst='image',
+                mode='nearest'
+            ),
+            MultiLabelToBinaryMaskd(
+                keys=['roi_a', 'roi_p', 'roi_d'],
+                name='mask',
+                valid_labels_key='valid_rois',
+            ),
+            FgBgThresholdToIndicesd(
+                keys=['mask'],
+                fg_postfix='_fg_indices',
+                bg_postfix='_bg_indices',
+                crop_size=cfg.train.patch_size,
+                fg_threshold=cfg.train.patch_fg_threshold,
+                bg_threshold=0.0,
+                image_key='image'
+            ),
+            # Random transforms
+            RandomPatchTransformd(
+                keys=['image', 'mask'] + (['roi_a', 'roi_p', 'roi_d'] if debug else []),
+                image_key='image',
+                patch_size=cfg.train.patch_size,
+                pos_ratio=cfg.train.pos_ratio,
+                patch_per_sample=cfg.train.patch_per_sample,
+                fg_indices_key='mask_fg_indices',
+                bg_indices_key='mask_bg_indices'
+            ),
+            SaveTransformd(
+                keys=['image', 'mask', 'roi_a', 'roi_p', 'roi_d'],
+                output_dir=os.path.join(cfg.run_dir, "train_saved_samples"),
+            ) if debug else None,
+            BinaryMaskToGlobalLabeld(
+                keys=['mask'],
+                output_postfix='_label',
+                threshold=cfg.train.patch_fg_threshold,
+                category_key='category'
+            ),
+            RenameItemsd(mappings={'mask_label': 'label'}),
+            SelectItemsd(keys=['image', 'label', 'mask']) if not debug else None,
+            DefaultFinalTransformd(keys=['image', 'label', 'mask'])
+        ]
+        data_list = _read_data_list(self.data_dir, self.metadata_path, "TRAIN")
+        super().__init__(
+            cfg.train, 
+            data_list=data_list,
+            transforms=transforms,
+            seed=seed, logger=logger,
+            shuffle=False, debug=debug
+        )
+
+
+class ShenzhenEvalDataLoader(PartitionedDataLoader):
+    CATEGORY_NAMES = list(SHENZHEN_PANCREAS_CLASSES.keys())
+
+    def __init__(self, cfg, logger, debug=False, test_eval=False):
+        self.data_dir = cfg.dataset.data_dir
+        self.metadata_path = cfg.dataset.metadata_path
+        transforms = [
+            DefaultInitTransformd(
+                keys=['image', 'roi_a', 'roi_p', 'roi_d'],
+                label_keys=['roi_a', 'roi_p', 'roi_d'],
+                spacing=cfg.preprocess.spacing,
+                orientation=cfg.preprocess.orientation,
+                missing_keys_handler=_add_zero_mask_like_image,
+                image_only=not debug
+            ),
+            ResampleToMatchd(
+                keys=['roi_a', 'roi_p', 'roi_d'],
+                key_dst='image',
+                mode='nearest'
+            ),
+            MultiLabelToBinaryMaskd(
+                keys=['roi_a', 'roi_p', 'roi_d'],
+                name='mask',
+                valid_labels_key='valid_rois',
+            ),
+            SaveTransformd(
+                keys=['image', 'mask', 'roi_a', 'roi_p', 'roi_d'],
+                output_dir=os.path.join(cfg.run_dir, "eval_saved_samples"),
+            ) if debug else None,
+            BinaryMaskToGlobalLabeld(
+                keys=['mask'],
+                output_postfix='_label',
+                threshold=cfg.eval.patch_fg_threshold,
+                category_key='category'
+            ),
+            RenameItemsd(mappings={'mask_label': 'label'}),
+            SelectItemsd(keys=['image', 'label', 'mask']) if not debug else None,
+            DefaultFinalTransformd(keys=['image', 'label', 'mask'])
+        ]
+        data_list = _read_data_list(self.data_dir, self.metadata_path, ["VAL", "TEST"][test_eval])
+        super().__init__(
+            cfg.eval,
+            data_list=data_list,
+            transforms=transforms,
+            seed=0, logger=logger,
+            shuffle=False, debug=debug
+        )
+
+
+if __name__ == "__main__":
+    from utils.logging import setup_logger
+    from easydict import EasyDict
+
+    os.environ["MONAI_DEBUG"] = "True"
+    cfg = EasyDict({
+        "run_dir": "debug_runs",
+        "dataset": {
+            "data_dir": "datasets/Shenzhen_Hospital",
+            "metadata_path": "datasets/Shenzhen_Hospital/metadata.csv"
+        },
+        "preprocess": {
+            "spacing": (0.6, 0.6, 0.6),
+            "orientation": "LPS",
+        },
+        "train": {
+            "batch_size": 1,
+            "num_workers": 0,
+            "cache_rate": 0.0,
+            "patch_size": (96, 96, 96),
+            "patch_per_sample": 4,
+            "patch_fg_threshold": 0.15,
+            "pos_ratio": 0.5,
+        },
+        "eval": {
+            "batch_size": 1,
+            "num_workers": 0,
+            "cache_rate": 0.0,
+            "patch_fg_threshold": 0.15,
+        }
+    })
+
+    logger = setup_logger()
+    train_loader = ShenzhenTrainDataLoader(cfg, logger, seed=0, debug=False)
+    eval_loader = ShenzhenEvalDataLoader(cfg, logger, debug=False)
+    for data in train_loader:
+        pass
+    for data in eval_loader:
+        pass

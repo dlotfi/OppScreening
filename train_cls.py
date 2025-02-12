@@ -1,0 +1,164 @@
+import os
+
+import torch
+import torch.nn.functional as F
+from monai.inferers import sliding_window_inference
+
+from data import ShenzhenTrainDataLoader, ShenzhenEvalDataLoader
+from engine import DefaultEvaluator, DefaultTrainer, default_argument_parser, launch, AUROCMetric, ConfMatMetric
+from utils import load_config
+
+
+class Evaluator(DefaultEvaluator):
+    def __init__(self, cfg, debug, **kwargs):
+        super().__init__(cfg, debug, **kwargs)
+
+    @classmethod
+    def build_eval_loader(cls, cfg, logger, debug):
+        return ShenzhenEvalDataLoader(cfg, logger, debug, test_eval=True)
+
+    @classmethod
+    def build_metrics(cls, cfg):
+        return [
+            AUROCMetric(name="AUROC", category_names=ShenzhenEvalDataLoader.CATEGORY_NAMES),
+            ConfMatMetric(name="ConfnMat", category_names=ShenzhenEvalDataLoader.CATEGORY_NAMES,
+                          metric_name=["accuracy", "f1_score"]),
+            AUROCMetric(name="Patch_AUROC", category_names=ShenzhenEvalDataLoader.CATEGORY_NAMES),
+        ]
+
+    @torch.no_grad()
+    def evaluate_batch(self, batch_data):
+        """
+        Evaluates a batch of 3D CT volumes.
+
+        Args:
+            batch_data (dict): Dictionary containing 'image' and 'label' keys.
+        """
+        images = batch_data['image'].to(self.device)  # Shape: (B, C, D, H, W)
+        labels = batch_data['label'].to(self.device)  # Shape: (B)
+        masks = batch_data['mask'].to(self.device)  # Shape: (B, 1, D, H, W)
+        bsz = images.size(0)
+        num_classes = self.cfg.model.num_classes
+
+        def _get_patch_label(inputs):
+            # Assuming inputs are binary masks of shape: (B, 1, D", H", W")
+            input_volume = inputs[0].numel()
+            all_except_batch = tuple(range(1, inputs.dim()))
+            p_labels = torch.ge(
+                torch.sum(inputs, dim=all_except_batch) / input_volume, self.cfg.eval.sw_patch_fg_threshold)
+            p_labels = p_labels.to(self.device)
+            return p_labels * labels  # Shape: (B)
+
+        def _predict_patch(inputs):
+            # Assuming inputs are volume patches of shape: (B, C, D", H", W")
+            return self.model(inputs)  # Shape: (B, N)
+
+        with torch.amp.autocast(self.device.type):
+            # Perform sliding to find the label of each patch
+            patch_labels = sliding_window_inference(
+                inputs=masks,
+                roi_size=self.cfg.eval.sw_patch_size,
+                sw_batch_size=self.cfg.eval.sw_batch_size,
+                predictor=_get_patch_label,
+                overlap=self.cfg.eval.sw_overlap,
+                mode=self.cfg.eval.sw_mode
+            )  # Shape: (B, D', H', W')
+            # Perform sliding window inference
+            patch_logits = sliding_window_inference(
+                inputs=images,
+                roi_size=self.cfg.eval.sw_patch_size,
+                sw_batch_size=self.cfg.eval.sw_batch_size,
+                predictor=_predict_patch,
+                overlap=self.cfg.eval.sw_overlap,
+                mode=self.cfg.eval.sw_mode
+            )  # Shape: (B, N, D', H', W')
+
+            # Convert logits to probabilities using softmax
+            patch_probs = F.softmax(patch_logits, dim=1)  # Shape: (B, N, D', H', W')
+
+            # Reshape patch_labels and patch_logits to remove spatial dimensions
+            patch_labels = patch_labels.view(-1)  # Shape: (B*D'*H'*W')
+            patch_probs = patch_probs.view(-1, num_classes)  # Shape: (B*D'*H'*W', N)
+
+            # Get patch class predictions and patch_labels in one-hot format
+            patch_preds = torch.argmax(patch_probs, dim=1)  # Shape: (B*D'*H'*W')
+            patch_preds = F.one_hot(patch_preds, num_classes=num_classes)  # Shape: (B*D'*H'*W', N)
+            patch_labels = F.one_hot(patch_labels, num_classes=num_classes)  # Shape: (B*D'*H'*W', N)
+
+            # Infer volume predictions based on the average prediction probabilities for each sample in the batch
+            volume_probs = torch.mean(patch_probs.view(bsz, -1, num_classes), dim=1)  # Shape: (B, N)
+            volume_preds = torch.argmax(volume_probs, dim=1)  # Shape: (B)
+            volume_preds = F.one_hot(volume_preds, num_classes=num_classes)  # Shape: (B, N)
+            labels = F.one_hot(labels, num_classes=num_classes)  # Shape: (B, N)
+
+            for metric in self.metrics:
+                if metric.name.startswith("Patch"):
+                    # Compute patch-level metrics
+                    if metric.require_binarized_pred:
+                        metric.compute(patch_preds, patch_labels)
+                    else:
+                        metric.compute(patch_probs, patch_labels)
+                else:
+                    # Compute volume-level metrics
+                    if metric.require_binarized_pred:
+                        metric.compute(volume_preds, labels)
+                    else:
+                        metric.compute(volume_probs, labels)
+
+
+class Trainer(DefaultTrainer):
+
+    @classmethod
+    def build_train_loader(cls, cfg, logger, seed, debug):
+        return ShenzhenTrainDataLoader(cfg, logger, seed, debug)
+
+    @classmethod
+    def build_eval_loader(cls, cfg, logger, debug):
+        return ShenzhenEvalDataLoader(cfg, logger, debug)
+
+    @classmethod
+    def build_evaluator(cls, cfg, debug, logger, seed, device, model, metrics):
+        eval_loader = cls.build_eval_loader(cfg, logger, debug)
+        return Evaluator(cfg, debug, logger=logger, seed=seed, device=device,
+                         eval_loader=eval_loader, model=model, metrics=metrics)
+
+    @classmethod
+    def build_metrics(cls, cfg):
+        return [
+            AUROCMetric(name="AUROC", category_names=ShenzhenEvalDataLoader.CATEGORY_NAMES),
+            ConfMatMetric(name="ConfnMat", category_names=ShenzhenEvalDataLoader.CATEGORY_NAMES,
+                          metric_name=["accuracy", "f1_score"]),
+            AUROCMetric(name="Patch_AUROC", category_names=ShenzhenEvalDataLoader.CATEGORY_NAMES),
+        ]
+
+
+def main(args):
+    cfg = load_config(args.config)
+    if args.debug:
+        os.environ["MONAI_DEBUG"] = "True"
+
+    if args.eval_only:
+        evaluator = Evaluator(cfg, args.debug)
+        evaluator.evaluate(log_results=True)
+        return
+
+    trainer = Trainer(cfg, args.debug)
+    trainer.resume_or_load(resume=args.resume)
+    trainer.train()
+
+
+def invoke_main() -> None:
+    args = default_argument_parser().parse_args()
+    print("Command Line Args:", args)
+    launch(
+        main,
+        args.num_gpus,
+        num_machines=args.num_machines,
+        machine_rank=args.machine_rank,
+        dist_url=args.dist_url,
+        args=(args,),
+    )
+
+
+if __name__ == "__main__":
+    invoke_main()  # pragma: no cover

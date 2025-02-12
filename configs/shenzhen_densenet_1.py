@@ -1,0 +1,53 @@
+from easydict import EasyDict
+
+config = EasyDict({
+    "seed": 42,
+    "run_dir": None,
+    "dataset": {
+        "data_dir": "datasets/Shenzhen_Hospital",
+        "metadata_path": "datasets/Shenzhen_Hospital/metadata.csv"
+    },
+    "model": {
+        "name": "DenseNet121",
+        "deep_supervision": False,
+        "weights_path": None,
+        "input_size": (96, 96, 96),
+    },
+    "preprocess": {
+        "spacing": (0.7, 0.7, 0.7),
+        "orientation": "LPS",
+    },
+    "train": {
+        "loss": {
+            "name": "CrossEntropy",
+        },
+        "optimizer": {
+            "name": "Adam",
+            "lr": 1e-4,
+            "weight_decay": 1e-5,
+        },
+        "scheduler": {
+            "name": "PolyLR",
+        },
+        "max_epochs": 400,
+        "log_freq": 1,
+        "batch_size": 2,
+        "num_workers": 4,
+        "cache_rate": 0.0,
+        "patch_size": (96, 96, 96),
+        "patch_fg_threshold": 0.15,
+        "patch_per_sample": 4,
+        "pos_ratio": 0.5,
+        "resume_path": None,
+    },
+    "eval": {
+        "batch_size": 2,
+        "num_workers": 4,
+        "cache_rate": 0.0,
+        "sw_patch_size": (96, 96, 96),
+        "sw_patch_fg_threshold": 0.15,
+        "sw_batch_size": 2,
+        "sw_overlap": 0.5,
+        "sw_mode": "constant",
+    }
+})
