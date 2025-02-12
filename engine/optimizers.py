@@ -1,0 +1,27 @@
+from torch.optim import Adam, SGD, AdamW
+
+
+def build_optimizer(optim_cfg, params):
+    optim_name = optim_cfg.name.lower()
+    if optim_name == 'sgd':
+        return SGD(
+            params,
+            lr=optim_cfg.lr,
+            momentum=optim_cfg.momentum,
+            nesterov=optim_cfg.nesterov,
+            weight_decay=optim_cfg.weight_decay
+        )
+    elif optim_name == 'adam':
+        return Adam(
+            params,
+            lr=optim_cfg.lr,
+            weight_decay=optim_cfg.weight_decay
+        )
+    elif optim_name == 'adamw':
+        return AdamW(
+            params,
+            lr=optim_cfg.lr,
+            weight_decay=optim_cfg.weight_decay
+        )
+    else:
+        raise ValueError(f'Optimizer {optim_cfg.name} not supported')
