@@ -38,8 +38,8 @@ class MetricBase(ABC):
 class CumulativeMetricWrapper(MetricBase):
     def __init__(self, metric: CumulativeIterationMetric, name: str,
                  require_binarized_pred: bool = True):
-        super().__init__(name, require_binarized_pred)
         self.metric = metric
+        super().__init__(name, require_binarized_pred)
 
     def reset(self):
         self.metric.reset()
@@ -54,8 +54,8 @@ class CumulativeMetricWrapper(MetricBase):
 class CumulativeMetricUnreducedWrapper(CumulativeMetricWrapper):
     def __init__(self, metric: CumulativeIterationMetric, name: str,
                  category_names: Sequence[str], require_binarized_pred: bool = True):
-        super().__init__(metric, name, require_binarized_pred)
         self.category_names = category_names
+        super().__init__(metric, name, require_binarized_pred)
 
     @classmethod
     def average(cls, metric_data):

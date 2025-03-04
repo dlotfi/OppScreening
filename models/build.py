@@ -1,12 +1,11 @@
 from monai.networks.nets import DenseNet121, resnet50
 
 
-def build_model(model_cfg):
+def build_model(model_cfg, num_classes):
     in_channels = 1
     model_name = model_cfg.name.lower()
-    num_classes = model_cfg.num_classes
     if model_name == 'densenet121':
-        DenseNet121(
+        return DenseNet121(
             spatial_dims=3,
             in_channels=in_channels,
             out_channels=num_classes

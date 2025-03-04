@@ -9,7 +9,7 @@ def load_config(config_file):
     config = importlib.import_module("configs.%s" % temp_module_name)
     cfg = config.config
     if cfg.run_dir is None:
-        cfg.run_dir = os.path.join('runs', cfg.dataset_name, temp_module_name)
+        cfg.run_dir = os.path.join('runs', cfg.dataset.name, temp_module_name)
     c = 1
     run_dir = cfg.run_dir
     while os.path.exists(run_dir):

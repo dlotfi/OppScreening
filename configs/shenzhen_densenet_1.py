@@ -2,10 +2,13 @@ from easydict import EasyDict
 
 config = EasyDict({
     "seed": 42,
+    "deterministic_algorithms": True,
     "run_dir": None,
     "dataset": {
+        "name": "Shenzhen_Hospital",
         "data_dir": "datasets/Shenzhen_Hospital",
-        "metadata_path": "datasets/Shenzhen_Hospital/metadata.csv"
+        "metadata_path": "datasets/Shenzhen_Hospital/metadata.csv",
+        "num_classes": 7,
     },
     "model": {
         "name": "DenseNet121",

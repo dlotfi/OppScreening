@@ -90,11 +90,11 @@ class DefaultTrainer:
 
     @classmethod
     def build_model(cls, cfg):
-        return build_model(cfg.model)
+        return build_model(cfg.model, cfg.dataset.num_classes)
 
     @classmethod
     def build_loss(cls, cfg):
-        return build_loss(cfg.loss, cfg.model.deep_supervision)
+        return build_loss(cfg.train.loss, cfg.model.deep_supervision)
 
     @classmethod
     def build_optimizer(cls, cfg, model):
@@ -140,7 +140,7 @@ class DefaultTrainer:
                 self.main_metric = next(m for m in self.metrics if m.name == main_metric_name)
                 self.best_epoch = extra_info["best_epoch"]
             self.logger.info(f"Resume training from epoch {self.start_epoch}...")
-        else:
+        elif self.cfg.model.weights_path:
             self.checkpoint_saver.load(self.cfg.model.weights_path, self.model)
 
     def train_batch(self, batch_data):
@@ -164,7 +164,7 @@ class DefaultTrainer:
         data_time = AverageMeter()
         batch_time = AverageMeter()
         loss_meter = AverageMeter()
-        for epoch in range(self.start_epoch, self.cfg.max_epochs + 1):
+        for epoch in range(self.start_epoch, self.cfg.train.max_epochs + 1):
             start_time_epoch = time.time()
             start_data = time.time()
             for step, batch_data in enumerate(self.train_loader, start=1):
@@ -174,9 +174,9 @@ class DefaultTrainer:
                 loss_meter.update(loss, num_samples)
                 batch_time.update(train_batch_time, num_samples)
                 # ------------- logging train status ------------
-                if step % self.cfg.log_freq == 0:
+                if step % self.cfg.train.log_freq == 0:
                     self.logger.info(
-                        f"Train Epoch [{epoch}/{self.cfg.max_epochs}] " +
+                        f"Train Epoch [{epoch}/{self.cfg.train.max_epochs}] " +
                         f"Step [{step}/{len(self.train_loader)}]\t" +
                         f"Data-Time {data_time.avg:.3f} " +
                         f"Batch-Time {batch_time.avg:.3f} " +

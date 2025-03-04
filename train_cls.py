@@ -38,7 +38,7 @@ class Evaluator(DefaultEvaluator):
         labels = batch_data['label'].to(self.device)  # Shape: (B)
         masks = batch_data['mask'].to(self.device)  # Shape: (B, 1, D, H, W)
         bsz = images.size(0)
-        num_classes = self.cfg.model.num_classes
+        num_classes = self.cfg.dataset.num_classes
 
         def _get_patch_label(inputs):
             # Assuming inputs are binary masks of shape: (B, 1, D", H", W")
@@ -61,7 +61,7 @@ class Evaluator(DefaultEvaluator):
                 sw_batch_size=self.cfg.eval.sw_batch_size,
                 predictor=_get_patch_label,
                 overlap=self.cfg.eval.sw_overlap,
-                mode=self.cfg.eval.sw_mode
+                mode=self.cfg.eval.sw_mode,
             )  # Shape: (B, D', H', W')
             # Perform sliding window inference
             patch_logits = sliding_window_inference(
@@ -133,9 +133,11 @@ class Trainer(DefaultTrainer):
 
 
 def main(args):
-    cfg = load_config(args.config)
+    cfg = load_config(args.config_file)
     if args.debug:
         os.environ["MONAI_DEBUG"] = "True"
+    if cfg.deterministic_algorithms:
+        os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
 
     if args.eval_only:
         evaluator = Evaluator(cfg, args.debug)

@@ -38,7 +38,7 @@ Run on multiple machines:
 """,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--config-file", default="", metavar="FILE", help="path to config file")
+    parser.add_argument("--config-file", metavar="FILE", help="path to config file")
     parser.add_argument(
         "--debug",
         action="store_true",
