@@ -163,13 +163,7 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
                 keys=['image', 'mask', 'roi_a', 'roi_p', 'roi_d'],
                 output_dir=os.path.join(cfg.run_dir, "eval_saved_samples"),
             ) if debug else None,
-            BinaryMaskToGlobalLabeld(
-                keys='mask',
-                output_postfix='_label',
-                threshold=cfg.eval.patch_fg_threshold,
-                category_key='category'
-            ),
-            RenameItemsd(mappings={'mask_label': 'label'}),
+            RenameItemsd(mappings={'category': 'label'}),
             mt.SelectItemsd(keys=['image', 'label', 'mask']) if not debug else None,
             DefaultFinalTransformd(keys=['image', 'label', 'mask'])
         ]
@@ -222,7 +216,6 @@ if __name__ == "__main__":
             "batch_size": 1,
             "num_workers": 0,
             "cache_rate": 0.0,
-            "patch_fg_threshold": 0.01,
         }
     })
 
