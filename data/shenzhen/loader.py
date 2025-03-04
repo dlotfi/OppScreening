@@ -3,8 +3,8 @@ from typing import List
 
 import pandas as pd
 import torch
+import monai.transforms as mt
 from monai.data import MetaTensor
-from monai.transforms import SelectItemsd, DeleteItemsd
 from monai.utils import MetaKeys
 
 from data.loader import PartitionedDataLoader
@@ -59,6 +59,8 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
     def __init__(self, cfg, logger, seed, debug=False):
         self.data_dir = cfg.dataset.data_dir
         self.metadata_path = cfg.dataset.metadata_path
+        keys = ['image', 'mask'] + (['roi_a', 'roi_p', 'roi_d'] if debug else [])
+        interpolation_mode = ['bilinear', 'nearest'] + (['nearest'] * 3 if debug else [])
         transforms = [
             DefaultInitTransformd(
                 keys=['image', 'roi_a', 'roi_p', 'roi_d'],
@@ -76,9 +78,9 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
                 valid_labels_key='valid_rois',
             ),
             # Delete unused keys to save memory
-            DeleteItemsd(keys=['roi_a', 'roi_p', 'roi_d']) if not debug else None,
+            mt.DeleteItemsd(keys=['roi_a', 'roi_p', 'roi_d']) if not debug else None,
             FgBgThresholdToIndicesd(
-                keys=['mask'],
+                keys='mask',
                 image_key='image',
                 fg_postfix='_fg_indices',
                 bg_postfix='_bg_indices',
@@ -86,9 +88,9 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
                 fg_threshold=cfg.train.patch_fg_threshold,
                 bg_threshold=0.0
             ),
-            # Random transforms
+            # Random Patch Sampling
             RandomPatchTransformd(
-                keys=['image', 'mask'] + (['roi_a', 'roi_p', 'roi_d'] if debug else []),
+                keys=keys,
                 image_key='image',
                 patch_size=cfg.train.patch_size,
                 pos_ratio=cfg.train.pos_ratio,
@@ -96,18 +98,29 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
                 fg_indices_key='mask_fg_indices',
                 bg_indices_key='mask_bg_indices'
             ),
+            # Random Augmentations
+            # mt.RandFlipd(keys='image', spatial_axis=[0, 1, 2], prob=0.5),  # Not useful if lesion characteristics depend on orientation
+            mt.RandRotated(keys=keys, mode=interpolation_mode, range_x=0.1, range_y=0.1, range_z=0.1, prob=0.5),
+            mt.RandZoomd(keys=keys, mode=interpolation_mode, min_zoom=0.9, max_zoom=1.1, prob=0.5),
+            mt.RandGridDistortiond(keys='image', prob=0.5, distort_limit=0.02),
+            mt.RandAdjustContrastd(keys='image', gamma=(0.7, 1.5), prob=0.5),
+            mt.RandShiftIntensityd(keys='image', offsets=0.05, prob=0.5),
+            mt.RandHistogramShiftd(keys='image', num_control_points=3, prob=0.5),
+            mt.RandGaussianNoised(keys='image', mean=0, std=0.01, prob=0.5),
+            # mt.RandGaussianSmoothd(keys='image', sigma_x=(0.5, 1.5), prob=0.5),  # Not useful if lesions are very small
+            # -------------------
             SaveTransformd(
-                keys=['image', 'mask', 'roi_a', 'roi_p', 'roi_d'],
+                keys=keys,
                 output_dir=os.path.join(cfg.run_dir, "train_saved_samples"),
             ) if debug else None,
             BinaryMaskToGlobalLabeld(
-                keys=['mask'],
+                keys='mask',
                 output_postfix='_label',
                 threshold=cfg.train.patch_fg_threshold,
                 category_key='category'
             ),
             RenameItemsd(mappings={'mask_label': 'label'}),
-            SelectItemsd(keys=['image', 'label', 'mask']) if not debug else None,
+            mt.SelectItemsd(keys=['image', 'label', 'mask']) if not debug else None,
             DefaultFinalTransformd(keys=['image', 'label', 'mask'])
         ]
         data_list = _read_data_list(self.data_dir, self.metadata_path, "TRAIN")
@@ -145,19 +158,19 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
                 valid_labels_key='valid_rois',
             ),
             # Delete unused keys to save memory
-            DeleteItemsd(keys=['roi_a', 'roi_p', 'roi_d']) if not debug else None,
+            mt.DeleteItemsd(keys=['roi_a', 'roi_p', 'roi_d']) if not debug else None,
             SaveTransformd(
                 keys=['image', 'mask', 'roi_a', 'roi_p', 'roi_d'],
                 output_dir=os.path.join(cfg.run_dir, "eval_saved_samples"),
             ) if debug else None,
             BinaryMaskToGlobalLabeld(
-                keys=['mask'],
+                keys='mask',
                 output_postfix='_label',
                 threshold=cfg.eval.patch_fg_threshold,
                 category_key='category'
             ),
             RenameItemsd(mappings={'mask_label': 'label'}),
-            SelectItemsd(keys=['image', 'label', 'mask']) if not debug else None,
+            mt.SelectItemsd(keys=['image', 'label', 'mask']) if not debug else None,
             DefaultFinalTransformd(keys=['image', 'label', 'mask'])
         ]
         data_list = _read_data_list(self.data_dir, self.metadata_path, ["VAL", "TEST"][test_eval])
