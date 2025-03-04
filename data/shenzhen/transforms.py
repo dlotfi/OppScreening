@@ -136,27 +136,30 @@ class FgBgThresholdToIndices(mt.FgBgToIndices):
 
         # We'll use uniform_filter on a binary label mask to compute the local fraction of label>0
         fg_label = (label > 0).astype(np.float32)
-        local_fg_fraction = uniform_filter(
-            fg_label,
-            size=tuple(crop_size),  # kernel size
-            mode="constant",
-            cval=0.0,  # assume zero outside boundaries
-            origin=0  # keep filter centered
-        )
-
-        # Build boolean masks for valid foreground and valid background centers
-        valid_fg_centers = (
+        if not np.any(fg_label):
+            valid_fg_centers = np.zeros_like(label, dtype=bool)
+            valid_bg_centers = valid_image_mask & valid_crop_mask
+        else:
+            local_fg_fraction = uniform_filter(
+                fg_label,
+                size=tuple(crop_size),  # kernel size
+                mode="constant",
+                cval=0.0,  # assume zero outside boundaries
+                origin=0  # keep filter centered
+            )
+            # Build boolean masks for valid foreground and valid background centers
+            valid_fg_centers = (
                 (label > 0)
                 & (local_fg_fraction >= self.fg_threshold)
                 # & valid_image_mask  # not necessary, as we only consider foreground regions
                 & valid_crop_mask
-        )
-        valid_bg_centers = (
+            )
+            valid_bg_centers = (
                 (label == 0)
                 & (local_fg_fraction <= self.bg_threshold)
                 & valid_image_mask
                 & valid_crop_mask
-        )
+            )
 
         # Extract the actual center indices
         fg_voxels = np.column_stack(np.nonzero(valid_fg_centers))

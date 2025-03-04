@@ -16,30 +16,51 @@ class DefaultInitTransformd(mt.Compose):
             spacing: Sequence[float] | float | None = None,
             orientation: str | None = None,
             missing_keys_handler: Optional[Callable] = None,
-            image_only: bool = True
+            image_only: bool = True,
+            resample_labels_to_match_images: bool = False,
+            lazy: bool = False
     ):
         self.keys = ensure_tuple(keys)
         self.label_keys = ensure_tuple(label_keys)
         self.spacing = spacing
         self.orientation = orientation
-        self.interpolation_mode = [("bilinear", "nearest")[k in self.label_keys] for k in self.keys]
         self.missing_keys_handler = missing_keys_handler
         self.image_only = image_only
+        self.resample_labels_to_match_images = resample_labels_to_match_images
+        self.lazy = lazy
+        self.image_keys = [k for k in self.keys if k not in self.label_keys]
+        if self.resample_labels_to_match_images and len(self.image_keys) > 1:
+            print("Warning: resample_labels_to_match_images is set to True, but there are multiple image keys. "
+                  "The first image key will be used as the reference for resampling labels.")
         super().__init__(self.get_transforms())
 
     def get_transforms(self):
+        interpolation_mode = 'bilinear' if self.resample_labels_to_match_images else \
+            [('bilinear', 'nearest')[k in self.label_keys] for k in self.keys]
+        # If resample_labels_to_match_images is True, skip adjusting the orientation and spacing of labels
+        # and resample labels directly to match the first image (after adjusting images orientation and spacing).
+        # The final result is not exactly the same, but it's a reasonably close.
+        # Note that ResampleToMatch applies an affine transformation that matches origin of the labels to
+        # the image as well as their orientation and spacing.
         return [
             SafeLoadImaged(
                 keys=self.keys, missing_keys_handler=self.missing_keys_handler, image_only=self.image_only),
             mt.EnsureChannelFirstd(keys=self.keys),
-            mt.EnsureTyped(keys=self.keys),
-            mt.Spacingd(
-                keys=self.keys, pixdim=self.spacing, mode=self.interpolation_mode
-            ) if self.spacing is not None else None,
             mt.Orientationd(
-                keys=self.keys, axcodes=self.orientation
+                keys=self.image_keys if self.resample_labels_to_match_images else self.keys,
+                axcodes=self.orientation, lazy=self.lazy
             ) if self.orientation is not None else None,
-            mt.ScaleIntensityd(keys=self.keys)
+            mt.Spacingd(
+                keys=self.image_keys if self.resample_labels_to_match_images else self.keys,
+                pixdim=self.spacing, mode=interpolation_mode, lazy=self.lazy
+            ) if self.spacing is not None else None,
+            mt.ResampleToMatchd(
+                keys=self.label_keys,
+                key_dst=self.image_keys[0],
+                mode='nearest',
+                lazy=self.lazy
+            ) if self.resample_labels_to_match_images else mt.Identityd(keys=self.keys),
+            mt.ScaleIntensityd(keys=self.image_keys),
         ]
 
 

@@ -1,12 +1,11 @@
 import os
 from typing import List
 
-import numpy as np
 import pandas as pd
 import torch
 from monai.data import MetaTensor
-from monai.transforms import SelectItemsd, ResampleToMatchd
-from monai.utils import convert_to_tensor, MetaKeys
+from monai.transforms import SelectItemsd, DeleteItemsd
+from monai.utils import MetaKeys
 
 from data.loader import PartitionedDataLoader
 from data.shenzhen.transforms import MultiLabelToBinaryMaskd, RenameItemsd, \
@@ -67,26 +66,25 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
                 spacing=cfg.preprocess.spacing,
                 orientation=cfg.preprocess.orientation,
                 missing_keys_handler=_add_zero_mask_like_image,
+                resample_labels_to_match_images=True,
+                lazy=True,
                 image_only=not debug
-            ),
-            ResampleToMatchd(
-                keys=['roi_a', 'roi_p', 'roi_d'],
-                key_dst='image',
-                mode='nearest'
             ),
             MultiLabelToBinaryMaskd(
                 keys=['roi_a', 'roi_p', 'roi_d'],
                 name='mask',
                 valid_labels_key='valid_rois',
             ),
+            # Delete unused keys to save memory
+            DeleteItemsd(keys=['roi_a', 'roi_p', 'roi_d']) if not debug else None,
             FgBgThresholdToIndicesd(
                 keys=['mask'],
+                image_key='image',
                 fg_postfix='_fg_indices',
                 bg_postfix='_bg_indices',
                 crop_size=cfg.train.patch_size,
                 fg_threshold=cfg.train.patch_fg_threshold,
-                bg_threshold=0.0,
-                image_key='image'
+                bg_threshold=0.0
             ),
             # Random transforms
             RandomPatchTransformd(
@@ -117,8 +115,10 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
             cfg.train, 
             data_list=data_list,
             transforms=transforms,
-            seed=seed, logger=logger,
-            shuffle=False, debug=debug
+            seed=seed,
+            logger=logger,
+            shuffle=False,
+            debug=debug
         )
 
 
@@ -135,18 +135,17 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
                 spacing=cfg.preprocess.spacing,
                 orientation=cfg.preprocess.orientation,
                 missing_keys_handler=_add_zero_mask_like_image,
+                resample_labels_to_match_images=True,
+                lazy=True,
                 image_only=not debug
-            ),
-            ResampleToMatchd(
-                keys=['roi_a', 'roi_p', 'roi_d'],
-                key_dst='image',
-                mode='nearest'
             ),
             MultiLabelToBinaryMaskd(
                 keys=['roi_a', 'roi_p', 'roi_d'],
                 name='mask',
                 valid_labels_key='valid_rois',
             ),
+            # Delete unused keys to save memory
+            DeleteItemsd(keys=['roi_a', 'roi_p', 'roi_d']) if not debug else None,
             SaveTransformd(
                 keys=['image', 'mask', 'roi_a', 'roi_p', 'roi_d'],
                 output_dir=os.path.join(cfg.run_dir, "eval_saved_samples"),
@@ -166,47 +165,62 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
             cfg.eval,
             data_list=data_list,
             transforms=transforms,
-            seed=0, logger=logger,
-            shuffle=False, debug=debug
+            seed=0,
+            logger=logger,
+            shuffle=False,
+            debug=debug
         )
 
 
 if __name__ == "__main__":
     from utils.logging import setup_logger
     from easydict import EasyDict
+    from monai.utils import WorkflowProfiler
+
+    class TraceObjectsOnly:
+        def __init__(self, objects):
+            self.objects = objects
+
+        def __call__(self, frame):
+            self_obj = frame.f_locals.get("self", None)
+            return frame.f_code.co_name == "__call__" and self_obj in self.objects
 
     os.environ["MONAI_DEBUG"] = "True"
     cfg = EasyDict({
-        "run_dir": "debug_runs",
+        "run_dir": "runs",
         "dataset": {
             "data_dir": "datasets/Shenzhen_Hospital",
             "metadata_path": "datasets/Shenzhen_Hospital/metadata.csv"
         },
         "preprocess": {
-            "spacing": (0.6, 0.6, 0.6),
+            "spacing": (0.8, 0.8, 0.8),
             "orientation": "LPS",
         },
         "train": {
             "batch_size": 1,
             "num_workers": 0,
             "cache_rate": 0.0,
-            "patch_size": (96, 96, 96),
+            "patch_size": (48, 48, 48),
             "patch_per_sample": 4,
-            "patch_fg_threshold": 0.15,
-            "pos_ratio": 0.5,
+            "patch_fg_threshold": 0.01,
+            "pos_ratio": 0.75,
         },
         "eval": {
             "batch_size": 1,
             "num_workers": 0,
             "cache_rate": 0.0,
-            "patch_fg_threshold": 0.15,
+            "patch_fg_threshold": 0.01,
         }
     })
 
     logger = setup_logger()
     train_loader = ShenzhenTrainDataLoader(cfg, logger, seed=0, debug=False)
     eval_loader = ShenzhenEvalDataLoader(cfg, logger, debug=False)
-    for data in train_loader:
-        pass
-    for data in eval_loader:
-        pass
+    print("Train data loader ....")
+    with WorkflowProfiler(TraceObjectsOnly(train_loader.transforms)) as wp:
+        for data in train_loader:
+            print(wp.get_times_summary_pd().to_string())
+    print("Eval data loader ....")
+    with WorkflowProfiler(TraceObjectsOnly(eval_loader.transforms)) as wp:
+        for data in eval_loader:
+            print(wp.get_times_summary_pd().to_string())
