@@ -163,6 +163,8 @@ class DefaultTrainer:
         data_time = AverageMeter()
         batch_time = AverageMeter()
         loss_meter = AverageMeter()
+        log_per_epoch = self.cfg.train.log_freq is None
+        log_freq = self.cfg.train.log_freq if not log_per_epoch else len(self.train_loader)
         for epoch in range(self.start_epoch, self.cfg.train.max_epochs + 1):
             start_time_epoch = time.time()
             start_data = time.time()
@@ -173,16 +175,16 @@ class DefaultTrainer:
                 loss_meter.update(loss, num_samples)
                 batch_time.update(train_batch_time, num_samples)
                 # ------------- logging train status ------------
-                if step % self.cfg.train.log_freq == 0:
+                if step % log_freq == 0:
                     self.logger.info(
-                        f"Train Epoch [{epoch}/{self.cfg.train.max_epochs}] " +
-                        f"Step [{step}/{len(self.train_loader)}]\t" +
+                        f"Train [{epoch}/{self.cfg.train.max_epochs}] " +
+                        (f"Step [{step}/{len(self.train_loader)}]\t" if not log_per_epoch else "") +
                         f"Data-Time {data_time.avg:.3f} " +
                         f"Batch-Time {batch_time.avg:.3f} " +
                         f"Loss {loss_meter.avg:.5f} " +
                         f"Learning-Rate {lr:.6f}"
                     )
-                    current_step = (epoch - 1) * len(self.train_loader) + step
+                    current_step = ((epoch - 1) * len(self.train_loader) + step) if not log_per_epoch else epoch
                     self.writer.add_scalar("train/loss", loss_meter.avg, current_step)
                     self.writer.add_scalar("train/learning_rate", lr, current_step)
                     batch_time.reset()
@@ -191,7 +193,6 @@ class DefaultTrainer:
                 start_data = time.time()
             self.lr_scheduler.step()
             # -------------- validating model ---------------
-            self.logger.info("-" * 40)
             metrics_data, val_total_time = self.evaluator.evaluate()
             # --------- logging validation result ----------
             metrics_str = "\n".join(m.format_for_log(metrics_data[m.name]) for m in self.metrics)
@@ -212,7 +213,6 @@ class DefaultTrainer:
                     self.model, self.optimizer, epoch, metrics_data, "best",
                     {self.main_metric.name: self.best_metric}, self.best_epoch)
 
-            self.logger.info("-" * 40)
             self.logger.info(
                 f"End of Epoch {epoch}, Total-Time (Train + Val): '{time.time() - start_time_epoch:.2f}' "
                 f"Best {self.main_metric.name} {self.best_metric:.4f} @ epoch '{self.best_epoch}'."

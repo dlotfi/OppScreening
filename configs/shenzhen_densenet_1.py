@@ -33,7 +33,7 @@ config = EasyDict({
             "name": "PolyLR",
         },
         "max_epochs": 100,
-        "log_freq": 1,
+        "log_freq": None,  # log every epoch
         "batch_size": 32,
         "num_workers": 8,
         "cache_rate": 1.0,
