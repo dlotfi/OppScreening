@@ -13,12 +13,11 @@ class CheckpointSaver:
         os.makedirs(self.checkpoint_dir, exist_ok=True)
         self.logger = logger
 
-    def save(self, model, optimizer, epoch, metrics_data,
-             best_metric=None, best_epoch=None, tag=None):
+    def save(self, model, optimizer, epoch, metrics_data, tag,
+             best_metric=None, best_epoch=None):
         if self.distributed_rank != 0:
             return
-        tag = "" if not tag else f"_{tag}"
-        checkpoint_path = os.path.join(self.checkpoint_dir, f"ckpt_{epoch:05d}{tag}.pth")
+        checkpoint_path = os.path.join(self.checkpoint_dir, f"checkpoint_{tag}.pth")
         state = {
             'config': self.cfg.__dict__,
             'state_dict': model.module.state_dict() if hasattr(model, 'module') else model.state_dict(),

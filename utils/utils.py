@@ -91,3 +91,12 @@ def sliding_patch_inference(
 
     # Stack all patch outputs into a single tensor
     return torch.stack(patch_outputs, dim=0)
+
+
+class TraceObjectsOnly:
+    def __init__(self, objects):
+        self.objects = objects
+
+    def __call__(self, frame):
+        self_obj = frame.f_locals.get("self", None)
+        return frame.f_code.co_name == "__call__" and self_obj in self.objects

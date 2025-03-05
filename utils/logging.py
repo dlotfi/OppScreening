@@ -3,6 +3,7 @@ import functools
 import logging
 import os
 import sys
+import warnings
 
 from monai.config import print_config
 
@@ -11,13 +12,25 @@ from .comm import get_rank
 DEFAULT_LOG_BUFFER_SIZE: int = 1024 * 1024  # 1MB
 
 
+class DefaultLogFilter(logging.Filter):
+    def filter(self, record):
+        if record.levelno == logging.WARNING:
+            # Suppress MONAI warning:
+            # Num foregrounds 0, Num backgrounds #, unable to generate class balanced samples, setting `pos_ratio` to 0.
+            if "Num foregrounds 0," in record.getMessage():
+                return False
+        return True
+
+
 @functools.lru_cache()  # so that calling setup_logger multiple times won't add many handlers
 def setup_logger(
     output=None,
     *,
     name=None,
     enable_propagation: bool = False,
-    configure_stdout: bool = True
+    configure_stdout: bool = True,
+    capture_warnings: bool = True,
+    log_filter: logging.Filter | None = DefaultLogFilter(),
 ):
     """
     Initialize the logger and set its verbosity level to "DEBUG".
@@ -29,6 +42,7 @@ def setup_logger(
         name (str): the root module name of this logger
         enable_propagation (bool): whether to propagate logs to the parent logger.
         configure_stdout (bool): whether to configure logging to stdout.
+        log_filter (logging.Filter): a filter to apply to the logger.
 
 
     Returns:
@@ -38,6 +52,18 @@ def setup_logger(
     logger.setLevel(logging.DEBUG)
     logger.propagate = enable_propagation
     distributed_rank = get_rank()
+
+    # Capture warnings
+    if capture_warnings:
+        def custom_warning_handler(message, category, filename, lineno, file=None, line=None):
+            log_message = f"{filename}:{lineno}: {category.__name__}: {message}"
+            logger.warning(log_message)
+        # Redirect warnings to the custom handler
+        warnings.showwarning = custom_warning_handler
+
+    # Add the log filter
+    if log_filter is not None:
+        logger.addFilter(log_filter)
 
     plain_formatter = logging.Formatter(
         "[%(asctime)s] %(name)s %(levelname)s: %(message)s", datefmt="%m/%d %H:%M:%S"

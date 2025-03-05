@@ -180,17 +180,9 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
 
 
 if __name__ == "__main__":
-    from utils.logging import setup_logger
+    from utils import setup_logger, TraceObjectsOnly
     from easydict import EasyDict
     from monai.utils import WorkflowProfiler
-
-    class TraceObjectsOnly:
-        def __init__(self, objects):
-            self.objects = objects
-
-        def __call__(self, frame):
-            self_obj = frame.f_locals.get("self", None)
-            return frame.f_code.co_name == "__call__" and self_obj in self.objects
 
     os.environ["MONAI_DEBUG"] = "True"
     cfg = EasyDict({

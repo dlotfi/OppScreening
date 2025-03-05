@@ -32,7 +32,7 @@ config = EasyDict({
         "scheduler": {
             "name": "PolyLR",
         },
-        "max_epochs": 200,
+        "max_epochs": 100,
         "log_freq": 1,
         "batch_size": 32,
         "num_workers": 8,
@@ -45,7 +45,7 @@ config = EasyDict({
     },
     "eval": {
         "batch_size": 1,  # As the size of CTs are different, this batch size must be 1
-        "num_workers": 4,
+        "num_workers": 8,
         "cache_rate": 1.0,
         "sw_patch_size": (48, 48, 48),
         "sw_patch_fg_threshold": 0.01,

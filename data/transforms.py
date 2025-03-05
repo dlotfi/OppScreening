@@ -1,4 +1,5 @@
 import os
+import warnings
 from typing import Sequence, Optional, Callable
 
 import monai.transforms as mt
@@ -27,12 +28,12 @@ class DefaultInitTransformd(mt.Compose):
         self.missing_keys_handler = missing_keys_handler
         self.image_only = image_only
         self.resample_labels_to_match_images = resample_labels_to_match_images
-        self.lazy = lazy
         self.image_keys = [k for k in self.keys if k not in self.label_keys]
         if self.resample_labels_to_match_images and len(self.image_keys) > 1:
-            print("Warning: resample_labels_to_match_images is set to True, but there are multiple image keys. "
-                  "The first image key will be used as the reference for resampling labels.")
-        super().__init__(self.get_transforms())
+            warnings.warn(
+                "resample_labels_to_match_images is set to True, but there are multiple image keys. "
+                "The first image key will be used as the reference for resampling labels.")
+        super().__init__(self.get_transforms(), lazy=lazy)
 
     def get_transforms(self):
         interpolation_mode = 'bilinear' if self.resample_labels_to_match_images else \
@@ -48,17 +49,14 @@ class DefaultInitTransformd(mt.Compose):
             mt.EnsureChannelFirstd(keys=self.keys),
             mt.Orientationd(
                 keys=self.image_keys if self.resample_labels_to_match_images else self.keys,
-                axcodes=self.orientation, lazy=self.lazy
+                axcodes=self.orientation
             ) if self.orientation is not None else None,
             mt.Spacingd(
                 keys=self.image_keys if self.resample_labels_to_match_images else self.keys,
-                pixdim=self.spacing, mode=interpolation_mode, lazy=self.lazy
+                pixdim=self.spacing, mode=interpolation_mode
             ) if self.spacing is not None else None,
             mt.ResampleToMatchd(
-                keys=self.label_keys,
-                key_dst=self.image_keys[0],
-                mode='nearest',
-                lazy=self.lazy
+                keys=self.label_keys, key_dst=self.image_keys[0], mode='nearest'
             ) if self.resample_labels_to_match_images else mt.Identityd(keys=self.keys),
             mt.ScaleIntensityd(keys=self.image_keys),
         ]

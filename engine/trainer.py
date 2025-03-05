@@ -210,8 +210,8 @@ class DefaultTrainer:
                 self.best_metric = main_metric_value
                 self.best_epoch = epoch
                 self.checkpoint_saver.save(
-                    self.model, self.optimizer, epoch, metrics_data,
-                    {self.main_metric.name: self.best_metric}, self.best_epoch, "best")
+                    self.model, self.optimizer, epoch, metrics_data, "best",
+                    {self.main_metric.name: self.best_metric}, self.best_epoch)
 
             self.logger.info("-" * 40)
             self.logger.info(
@@ -219,7 +219,7 @@ class DefaultTrainer:
                 f"Best {self.main_metric.name} {self.best_metric:.4f} @ epoch '{self.best_epoch}'."
             )
             self.checkpoint_saver.save(
-                self.model, self.optimizer, epoch, metrics_data,
-                {self.main_metric.name: self.best_metric}, self.best_epoch, "final")
+                self.model, self.optimizer, epoch, metrics_data, "final",
+                {self.main_metric.name: self.best_metric}, self.best_epoch)
 
             self.logger.info("-" * 40)
