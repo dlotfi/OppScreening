@@ -2,7 +2,7 @@ from easydict import EasyDict
 
 config = EasyDict({
     "seed": 42,
-    "deterministic_algorithms": False,
+    "deterministic_algorithms": True,
     "run_dir": None,
     "dataset": {
         "name": "Shenzhen_Hospital",

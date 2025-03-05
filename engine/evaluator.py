@@ -60,7 +60,7 @@ class DefaultEvaluator:
 
     @classmethod
     def build_model(cls, cfg):
-        return build_model(cfg.model)
+        return build_model(cfg.model, cfg.dataset.num_classes, cfg.deterministic_algorithms)
 
     @classmethod
     def build_loss(cls, cfg):
