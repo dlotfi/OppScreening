@@ -60,10 +60,10 @@ class CumulativeMetricUnreducedWrapper(CumulativeMetricWrapper):
     @classmethod
     def average(cls, metric_data):
         # macro-average of the categories
-        if isinstance(metric_data, np.ndarray):
-            return metric_data.mean()
+        if isinstance(metric_data, (list, np.ndarray)):
+            return np.nanmean(metric_data)
         elif isinstance(metric_data, torch.Tensor):
-            return metric_data.mean().item()
+            return metric_data.nanmean().item()
         else:
             return metric_data
 
@@ -74,12 +74,14 @@ class CumulativeMetricUnreducedWrapper(CumulativeMetricWrapper):
         fmt_str = f"{self.name}{postfix}_Avg: {self.average(metric_data):.4f}"
         assert len(metric_data) == len(self.category_names), \
             "Number of categories should match the number of metric values."
+        cats_str = []
         for i, category_name in enumerate(self.category_names):
-            fmt_str += f"  {self.name}{postfix}_{category_name}: {metric_data[i]:.4f}"
+            cats_str.append(f"{category_name}: {metric_data[i]:.4f}")
+        fmt_str += " (" + ", ".join(cats_str) + ")"
         return fmt_str
 
     def get_values_to_write(self, metric_data, postfix=""):
-        scalars = [(f"{self.name}{postfix}_Avg", metric_data)]
+        scalars = [(f"{self.name}{postfix}_Avg", self.average(metric_data))]
         assert len(metric_data) == len(self.category_names), \
             "Number of categories should match the number of metric values."
         for i, category_name in enumerate(self.category_names):
@@ -103,12 +105,16 @@ class ConfMatMetric(CumulativeMetricUnreducedWrapper):
         return self.average(metric_data[0])  # macro-average for the first metric
 
     def format_for_log(self, metric_data, postfix=""):
-        fmt_str = ""
+        metrics_str = []
         for i, metric_name in enumerate(self.metric.metric_name):
-            fmt_str += " " + super().format_for_log(metric_data[i], f"{postfix}_{metric_name}")
+            metrics_str.append(super().format_for_log(
+                metric_data[i], f"{postfix}_{metric_name.capitalize()}"))
+        fmt_str = "\n".join(metrics_str)
+        return fmt_str
 
     def get_values_to_write(self, metric_data, postfix=""):
         scalars = []
         for i, metric_name in enumerate(self.metric.metric_name):
-            scalars.extend(super().format_for_log(metric_data[i], f"{postfix}_{metric_name}"))
+            scalars.extend(super().get_values_to_write(
+                metric_data[i], f"{postfix}_{metric_name.capitalize()}"))
         return scalars

@@ -2,11 +2,10 @@ import os
 
 import torch
 import torch.nn.functional as F
-from monai.inferers import sliding_window_inference
 
 from data import ShenzhenTrainDataLoader, ShenzhenEvalDataLoader
 from engine import DefaultEvaluator, DefaultTrainer, default_argument_parser, launch, AUROCMetric, ConfMatMetric
-from utils import load_config
+from utils import load_config, sliding_patch_inference
 
 
 class Evaluator(DefaultEvaluator):
@@ -21,7 +20,7 @@ class Evaluator(DefaultEvaluator):
     def build_metrics(cls, cfg):
         return [
             AUROCMetric(name="AUROC", category_names=ShenzhenEvalDataLoader.CATEGORY_NAMES),
-            ConfMatMetric(name="ConfnMat", category_names=ShenzhenEvalDataLoader.CATEGORY_NAMES,
+            ConfMatMetric(name="ConfMat", category_names=ShenzhenEvalDataLoader.CATEGORY_NAMES,
                           metric_name=["accuracy", "f1_score"]),
             AUROCMetric(name="Patch_AUROC", category_names=ShenzhenEvalDataLoader.CATEGORY_NAMES),
         ]
@@ -34,56 +33,53 @@ class Evaluator(DefaultEvaluator):
         Args:
             batch_data (dict): Dictionary containing 'image' and 'label' keys.
         """
-        images = batch_data['image'].to(self.device)  # Shape: (B, C, D, H, W)
+        images = batch_data['image'].to(self.device)  # Shape: (B, C, H, W, D)
         labels = batch_data['label'].to(self.device)  # Shape: (B)
-        masks = batch_data['mask'].to(self.device)  # Shape: (B, 1, D, H, W)
-        bsz = images.size(0)
+        masks = batch_data['mask'].to(self.device)  # Shape: (B, 1, H, W, D)
+        bsz = images.size(0)  # Note that batch size is usually expected to be 1, as the size of CT volumes can vary
         num_classes = self.cfg.dataset.num_classes
 
         def _get_patch_label(inputs):
-            # Assuming inputs are binary masks of shape: (B, 1, D", H", W")
+            # Assuming inputs are binary masks of shape: (B', 1, H', W', D')
+            # where B' = sliding window batch size, and H', W', D' = patch dimensions
             input_volume = inputs[0].numel()
             all_except_batch = tuple(range(1, inputs.dim()))
             p_labels = torch.ge(
                 torch.sum(inputs, dim=all_except_batch) / input_volume, self.cfg.eval.sw_patch_fg_threshold)
             p_labels = p_labels.to(self.device)
-            return p_labels * labels  # Shape: (B)
+            return p_labels * labels  # Shape: (B')
 
         def _predict_patch(inputs):
-            # Assuming inputs are volume patches of shape: (B, C, D", H", W")
-            return self.model(inputs)  # Shape: (B, N)
+            # Assuming inputs are volume patches of shape: (B', C, H', W', D')
+            # where B' = sliding window batch size, C = number of input channels, and H', W', D' = patch dimensions
+            logits = self.model(inputs)
+            return logits  # Shape: (B', N)
 
         with torch.amp.autocast(self.device.type):
-            # Perform sliding to find the label of each patch
-            patch_labels = sliding_window_inference(
+            # Perform sliding window inference to find the label of each patch
+            patch_labels = sliding_patch_inference(
                 inputs=masks,
                 roi_size=self.cfg.eval.sw_patch_size,
                 sw_batch_size=self.cfg.eval.sw_batch_size,
                 predictor=_get_patch_label,
-                overlap=self.cfg.eval.sw_overlap,
-                mode=self.cfg.eval.sw_mode,
-            )  # Shape: (B, D', H', W')
-            # Perform sliding window inference
-            patch_logits = sliding_window_inference(
+                overlap=self.cfg.eval.sw_overlap
+            ).squeeze(1)  # Shape: (P), where P = total number of patches
+            # Perform sliding window inference to find model prediction for each patch
+            patch_logits = sliding_patch_inference(
                 inputs=images,
                 roi_size=self.cfg.eval.sw_patch_size,
                 sw_batch_size=self.cfg.eval.sw_batch_size,
                 predictor=_predict_patch,
-                overlap=self.cfg.eval.sw_overlap,
-                mode=self.cfg.eval.sw_mode
-            )  # Shape: (B, N, D', H', W')
+                overlap=self.cfg.eval.sw_overlap
+            ).squeeze(1)  # Shape: (P, N), where P = total number of patches and N = number of classes
 
             # Convert logits to probabilities using softmax
-            patch_probs = F.softmax(patch_logits, dim=1)  # Shape: (B, N, D', H', W')
-
-            # Reshape patch_labels and patch_logits to remove spatial dimensions
-            patch_labels = patch_labels.view(-1)  # Shape: (B*D'*H'*W')
-            patch_probs = patch_probs.view(-1, num_classes)  # Shape: (B*D'*H'*W', N)
+            patch_probs = F.softmax(patch_logits, dim=1)  # Shape: (P, N)
 
             # Get patch class predictions and patch_labels in one-hot format
-            patch_preds = torch.argmax(patch_probs, dim=1)  # Shape: (B*D'*H'*W')
-            patch_preds = F.one_hot(patch_preds, num_classes=num_classes)  # Shape: (B*D'*H'*W', N)
-            patch_labels = F.one_hot(patch_labels, num_classes=num_classes)  # Shape: (B*D'*H'*W', N)
+            patch_preds = torch.argmax(patch_probs, dim=1)  # Shape: (P)
+            patch_preds = F.one_hot(patch_preds, num_classes=num_classes)  # Shape: (P, N)
+            patch_labels = F.one_hot(patch_labels, num_classes=num_classes)  # Shape: (P, N)
 
             # Infer volume predictions based on the average prediction probabilities for each sample in the batch
             volume_probs = torch.mean(patch_probs.view(bsz, -1, num_classes), dim=1)  # Shape: (B, N)
@@ -95,15 +91,15 @@ class Evaluator(DefaultEvaluator):
                 if metric.name.startswith("Patch"):
                     # Compute patch-level metrics
                     if metric.require_binarized_pred:
-                        metric.compute(patch_preds, patch_labels)
+                        metric.accumulate(patch_preds, patch_labels)
                     else:
-                        metric.compute(patch_probs, patch_labels)
+                        metric.accumulate(patch_probs, patch_labels)
                 else:
                     # Compute volume-level metrics
                     if metric.require_binarized_pred:
-                        metric.compute(volume_preds, labels)
+                        metric.accumulate(volume_preds, labels)
                     else:
-                        metric.compute(volume_probs, labels)
+                        metric.accumulate(volume_probs, labels)
 
 
 class Trainer(DefaultTrainer):
@@ -126,7 +122,7 @@ class Trainer(DefaultTrainer):
     def build_metrics(cls, cfg):
         return [
             AUROCMetric(name="AUROC", category_names=ShenzhenEvalDataLoader.CATEGORY_NAMES),
-            ConfMatMetric(name="ConfnMat", category_names=ShenzhenEvalDataLoader.CATEGORY_NAMES,
+            ConfMatMetric(name="ConfMat", category_names=ShenzhenEvalDataLoader.CATEGORY_NAMES,
                           metric_name=["accuracy", "f1_score"]),
             AUROCMetric(name="Patch_AUROC", category_names=ShenzhenEvalDataLoader.CATEGORY_NAMES),
         ]

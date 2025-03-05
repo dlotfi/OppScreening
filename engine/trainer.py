@@ -195,22 +195,23 @@ class DefaultTrainer:
             self.logger.info("-" * 40)
             metrics_data, val_total_time = self.evaluator.evaluate()
             # --------- logging validation result ----------
-            metrics_str = " ".join(m.format_for_log(metrics_data[m.name]) for m in self.metrics)
+            metrics_str = "\n".join(m.format_for_log(metrics_data[m.name]) for m in self.metrics)
             self.logger.info(
-                f"Validation [{epoch}/{self.cfg.max_epochs}]\t" +
-                f"Validation-Time {val_total_time:.3f} " +
+                f"Validation [{epoch}/{self.cfg.train.max_epochs}]\t" +
+                f"Validation-Time {val_total_time:.3f}\n" +
                 metrics_str
             )
             for m in self.metrics:
                 for k, v in m.get_values_to_write(metrics_data[m.name]):
                     self.writer.add_scalar(f"valid/{k}", v, epoch)
 
-            if self.main_metric.get_value(metrics_data[self.main_metric.name]) > self.best_metric:
-                best_metric = self.main_metric.get_value(metrics_data[self.main_metric.name])
-                best_epoch = epoch
+            main_metric_value = self.main_metric.get_value(metrics_data[self.main_metric.name])
+            if main_metric_value > self.best_metric:
+                self.best_metric = main_metric_value
+                self.best_epoch = epoch
                 self.checkpoint_saver.save(
                     self.model, self.optimizer, epoch, metrics_data,
-                    {self.main_metric.name: best_metric}, best_epoch, "best")
+                    {self.main_metric.name: self.best_metric}, self.best_epoch, "best")
 
             self.logger.info("-" * 40)
             self.logger.info(

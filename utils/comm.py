@@ -5,13 +5,9 @@ This is useful when doing distributed training.
 """
 
 import functools
-import os
-from datetime import datetime
-
 import numpy as np
 import torch
 import torch.distributed as dist
-from monai.utils import set_determinism
 
 _LOCAL_PROCESS_GROUP = None
 _MISSING_LOCAL_PG_ERROR = (
@@ -250,28 +246,3 @@ def reduce_dict(input_dict, average=True):
             values /= world_size
         reduced_dict = {k: v for k, v in zip(names, values)}
     return reduced_dict
-
-
-def set_deterministic(seed, deterministic_algorithms, logger=None):
-    """
-    Set the random seed for the RNG in torch, numpy and python.
-
-    Args:
-        seed (int): if None, will use a strong random seed.
-        deterministic_algorithms (bool): whether to use deterministic algorithms.
-        logger (logging.Logger): logger to print the generated random seed.
-    """
-    if seed is None:
-        seed = (
-            os.getpid()
-            + int(datetime.now().strftime("%S%f"))
-            + int.from_bytes(os.urandom(2), "big")
-        )
-        if logger is not None:
-            logger.info("Using a generated random seed {}".format(seed))
-    set_determinism(
-        seed=seed + get_rank(),
-        use_deterministic_algorithms=deterministic_algorithms,
-    )
-    # torch.backends.cudnn.benchmark = True
-    os.environ["PYTHONHASHSEED"] = str(seed)

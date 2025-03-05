@@ -91,7 +91,7 @@ class DefaultEvaluator:
             self.evaluate_batch(batch_data)
         metrics_data = {}
         for metric in self.metrics:
-            metrics_data[metric.name] = metric.aggregate().item()
+            metrics_data[metric.name] = metric.aggregate()
             metric.reset()
 
         eval_time = time.time() - start

@@ -2,7 +2,7 @@ from easydict import EasyDict
 
 config = EasyDict({
     "seed": 42,
-    "deterministic_algorithms": True,
+    "deterministic_algorithms": False,
     "run_dir": None,
     "dataset": {
         "name": "Shenzhen_Hospital",
@@ -32,25 +32,24 @@ config = EasyDict({
         "scheduler": {
             "name": "PolyLR",
         },
-        "max_epochs": 400,
+        "max_epochs": 200,
         "log_freq": 1,
-        "batch_size": 2,
-        "num_workers": 4,
+        "batch_size": 32,
+        "num_workers": 8,
         "cache_rate": 1.0,
         "patch_size": (48, 48, 48),
         "patch_fg_threshold": 0.01,
-        "patch_per_sample": 4,
+        "patch_per_sample": 32,
         "pos_ratio": 0.75,
         "resume_path": None,
     },
     "eval": {
-        "batch_size": 2,
+        "batch_size": 1,  # As the size of CTs are different, this batch size must be 1
         "num_workers": 4,
         "cache_rate": 1.0,
         "sw_patch_size": (48, 48, 48),
         "sw_patch_fg_threshold": 0.01,
-        "sw_batch_size": 2,
-        "sw_overlap": 0.5,
-        "sw_mode": "constant",
+        "sw_batch_size": 1024,
+        "sw_overlap": 0.25,
     }
 })

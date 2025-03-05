@@ -1,13 +1,12 @@
 import atexit
 import functools
-import io
 import logging
 import os
 import sys
 
 from monai.config import print_config
 
-from utils.comm import get_rank
+from .comm import get_rank
 
 DEFAULT_LOG_BUFFER_SIZE: int = 1024 * 1024  # 1MB
 
