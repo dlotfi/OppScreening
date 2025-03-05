@@ -8,28 +8,29 @@ from monai.transforms.utils_pytorch_numpy_unification import unravel_indices, an
 from monai.utils import convert_data_type
 from scipy.ndimage import uniform_filter
 
+from data.transforms import TransformsBundle
 
-class MultiLabelToBinaryMaskd(mt.Compose):
+
+class MultiLabelToBinaryMaskd(TransformsBundle):
     def __init__(
             self,
             keys: KeysCollection,
             name: str,
             valid_labels_key: str,
     ):
-        self.keys = keys
+        super().__init__(keys)
         self.name = name
         self.valid_labels_key = valid_labels_key
-        super().__init__(self.get_transforms())
 
     @staticmethod
     def _majority_voting(data):
         multi_label_mask = data[0]
         valid_labels = data[1]
         if not any(valid_labels):
-            return torch.zeros((1, *multi_label_mask.shape[1:]), dtype=torch.uint8)  # Shape: (1, D, H, W)
+            return torch.zeros((1, *multi_label_mask.shape[1:]), dtype=torch.uint8)  # Shape: (1, H, W, D)
         valid_masks = torch.as_tensor(multi_label_mask[valid_labels, ...])
         ensembled_mask = (valid_masks.sum(dim=0, keepdim=True) > (valid_masks.shape[0] / 2)).to(torch.uint8)
-        return ensembled_mask  # Shape: (1, D, H, W)
+        return ensembled_mask  # Shape: (1, H, W, D)
 
     def get_transforms(self):
         concat_key_name = self.name + "_concat"
@@ -52,7 +53,7 @@ class BinaryMaskToGlobalLabeld(mt.MapTransform):
     def __call__(self, data):
         d = dict(data)  # Make a copy of the input data dictionary.
         for key in self.key_iterator(d):  # Iterate over the specified keys.
-            assert d[key].ndim == 4 and d[key].shape[0] == 1, "binary mask must have shape (1, D, H, W)"
+            assert d[key].ndim == 4 and d[key].shape[0] == 1, "binary mask must have shape (1, H, W, D)"
             label = int((d[key] > 0).sum() / d[key].numel() >= self.threshold)
             if self.category_key:
                 label = d[self.category_key] * label
@@ -113,7 +114,7 @@ class FgBgThresholdToIndices(mt.FgBgToIndices):
         mt.check_non_lazy_pending_ops(label, name="map_binary_to_valid_indices")
         if isinstance(label, torch.Tensor):
             label = label.cpu().numpy()
-        assert label.ndim == 4 and label.shape[0] == 1, "label must have shape (1, D, H, W)"
+        assert label.ndim == 4 and label.shape[0] == 1, "label must have shape (1, H, W, D)"
         label = label[0]  # remove the channel dim, as we assume label is a binary mask
 
         crop_size = np.array(self.crop_size)

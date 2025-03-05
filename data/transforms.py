@@ -1,15 +1,37 @@
 import os
 import warnings
+from abc import abstractmethod
 from typing import Sequence, Optional, Callable
 
 import monai.transforms as mt
 from monai.config import KeysCollection
+from monai.transforms.compose import execute_compose
 from monai.utils import ensure_tuple
 
 from utils import is_main_process
 
 
-class DefaultInitTransformd(mt.Compose):
+class TransformsBundle(mt.MapTransform):
+    def __init__(self, keys: KeysCollection):
+        super().__init__(keys)
+        self.transforms = None
+
+    def __call__(self, data, threading=False):
+        if self.transforms is None:
+            self.transforms = [t for t in self.get_transforms() if t is not None]
+        result = execute_compose(
+            data=data,
+            transforms=self.transforms,
+            threading=threading,
+        )
+        return result
+
+    @abstractmethod
+    def get_transforms(self):
+        raise NotImplementedError
+
+
+class DefaultInitTransformsd(TransformsBundle):
     def __init__(
             self,
             keys: KeysCollection,
@@ -19,9 +41,9 @@ class DefaultInitTransformd(mt.Compose):
             missing_keys_handler: Optional[Callable] = None,
             image_only: bool = True,
             resample_labels_to_match_images: bool = False,
-            lazy: bool = False
+            lazy: bool = True
     ):
-        self.keys = ensure_tuple(keys)
+        super().__init__(keys)
         self.label_keys = ensure_tuple(label_keys)
         self.spacing = spacing
         self.orientation = orientation
@@ -33,7 +55,7 @@ class DefaultInitTransformd(mt.Compose):
             warnings.warn(
                 "resample_labels_to_match_images is set to True, but there are multiple image keys. "
                 "The first image key will be used as the reference for resampling labels.")
-        super().__init__(self.get_transforms(), lazy=lazy)
+        self.lazy = lazy
 
     def get_transforms(self):
         interpolation_mode = 'bilinear' if self.resample_labels_to_match_images else \
@@ -49,32 +71,33 @@ class DefaultInitTransformd(mt.Compose):
             mt.EnsureChannelFirstd(keys=self.keys),
             mt.Orientationd(
                 keys=self.image_keys if self.resample_labels_to_match_images else self.keys,
-                axcodes=self.orientation
+                axcodes=self.orientation, lazy=self.lazy
             ) if self.orientation is not None else None,
             mt.Spacingd(
                 keys=self.image_keys if self.resample_labels_to_match_images else self.keys,
-                pixdim=self.spacing, mode=interpolation_mode
+                pixdim=self.spacing, mode=interpolation_mode, lazy=self.lazy
             ) if self.spacing is not None else None,
             mt.ResampleToMatchd(
-                keys=self.label_keys, key_dst=self.image_keys[0], mode='nearest'
-            ) if self.resample_labels_to_match_images else mt.Identityd(keys=self.keys),
+                keys=self.label_keys, key_dst=self.image_keys[0], mode='nearest', lazy=self.lazy
+            ) if self.resample_labels_to_match_images else None,
             mt.ScaleIntensityd(keys=self.image_keys),
         ]
 
 
-class DefaultFinalTransformd(mt.Compose):
-    def __init__(self, keys: KeysCollection):
-        self.keys = ensure_tuple(keys)
-        super().__init__(self.get_transforms())
+class DefaultFinalTransformsd(TransformsBundle):
+    def __init__(self, keys: KeysCollection, cleanup_keys: bool = False):
+        super().__init__(keys)
+        self.cleanup_keys = cleanup_keys
 
     def get_transforms(self):
         return [
+            mt.SelectItemsd(keys=self.keys) if self.cleanup_keys else None,
             mt.EnsureTyped(keys=self.keys),
             mt.ToTensord(keys=self.keys),
         ]
 
 
-class RandomPatchTransformd(mt.Compose):
+class RandomPatchd(mt.RandCropByPosNegLabeld):
     def __init__(self,
                  keys: KeysCollection,
                  patch_size: Sequence[int] | int,
@@ -87,52 +110,33 @@ class RandomPatchTransformd(mt.Compose):
         if mask_key is None:
             assert fg_indices_key is not None and bg_indices_key is not None, \
                 "fg_indices_key and bg_indices_key must be provided when mask_key is None"
-        self.keys = ensure_tuple(keys)
-        self.image_key = image_key
-        self.mask_key = mask_key
-        self.fg_indices_key = fg_indices_key
-        self.bg_indices_key = bg_indices_key
-        self.patch_size = patch_size
-        self.patch_per_sample = patch_per_sample
         assert 0 <= pos_ratio <= 1, "pos_ratio must be in [0, 1]"
-        self.pos_ratio = pos_ratio
-        self.neg_ratio = 1 - pos_ratio
-        super().__init__(self.get_transforms())
-
-    def get_transforms(self):
-        return [
-            mt.RandCropByPosNegLabeld(
-                keys=self.keys,
-                label_key=self.mask_key,
-                spatial_size=self.patch_size,
-                fg_indices_key=self.fg_indices_key,
-                bg_indices_key=self.bg_indices_key,
-                pos=self.pos_ratio,
-                neg=self.neg_ratio,
-                num_samples=self.patch_per_sample,
-                allow_smaller=False,
-                image_key=self.image_key
-            ),
-        ]
+        super().__init__(
+            keys=keys,
+            label_key=mask_key,
+            spatial_size=patch_size,
+            fg_indices_key=fg_indices_key,
+            bg_indices_key=bg_indices_key,
+            pos=pos_ratio,
+            neg=1 - pos_ratio,
+            num_samples=patch_per_sample,
+            allow_smaller=False,
+            image_key=image_key
+        )
 
 
-class SaveTransformd(mt.Compose):
+class SafeSaveImaged(mt.SaveImaged):
     def __init__(self,
                  keys: KeysCollection,
                  output_dir: str):
-        self.keys = ensure_tuple(keys)
-        self.output_dir = output_dir
         if is_main_process():
-            os.makedirs(self.output_dir, exist_ok=True)
-        super().__init__(self.get_transforms())
-
-    def get_transforms(self):
-        return [
-            mt.SaveImaged(keys=self.keys,
-                          output_dir=self.output_dir,
-                          output_ext=".nii.gz",
-                          allow_missing_keys=True),
-        ]
+            os.makedirs(output_dir, exist_ok=True)
+        super().__init__(
+            keys=keys,
+            output_dir=output_dir,
+            output_ext=".nii.gz",
+            allow_missing_keys=True
+        )
 
 
 class SafeLoadImaged(mt.LoadImaged):

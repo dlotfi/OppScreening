@@ -10,7 +10,7 @@ from monai.utils import MetaKeys
 from data.loader import PartitionedDataLoader
 from data.shenzhen.transforms import MultiLabelToBinaryMaskd, RenameItemsd, \
     FgBgThresholdToIndicesd, BinaryMaskToGlobalLabeld
-from data.transforms import DefaultInitTransformd, DefaultFinalTransformd, RandomPatchTransformd, SaveTransformd
+from data.transforms import DefaultInitTransformsd, DefaultFinalTransformsd, RandomPatchd, SafeSaveImaged
 
 SHENZHEN_PANCREAS_CLASSES = {
     "Normal": 0,
@@ -62,7 +62,7 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
         keys = ['image', 'mask'] + (['roi_a', 'roi_p', 'roi_d'] if debug else [])
         interpolation_mode = ['bilinear', 'nearest'] + (['nearest'] * 3 if debug else [])
         transforms = [
-            DefaultInitTransformd(
+            DefaultInitTransformsd(
                 keys=['image', 'roi_a', 'roi_p', 'roi_d'],
                 label_keys=['roi_a', 'roi_p', 'roi_d'],
                 spacing=cfg.preprocess.spacing,
@@ -89,7 +89,7 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
                 bg_threshold=0.0
             ),
             # Random Patch Sampling
-            RandomPatchTransformd(
+            RandomPatchd(
                 keys=keys,
                 image_key='image',
                 patch_size=cfg.train.patch_size,
@@ -109,7 +109,7 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
             mt.RandGaussianNoised(keys='image', mean=0, std=0.01, prob=0.5),
             # mt.RandGaussianSmoothd(keys='image', sigma_x=(0.5, 1.5), prob=0.5),  # Not useful if lesions are very small
             # -------------------
-            SaveTransformd(
+            SafeSaveImaged(
                 keys=keys,
                 output_dir=os.path.join(cfg.run_dir, "train_saved_samples"),
             ) if debug else None,
@@ -120,8 +120,7 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
                 category_key='category'
             ),
             RenameItemsd(mappings={'mask_label': 'label'}),
-            mt.SelectItemsd(keys=['image', 'label', 'mask']) if not debug else None,
-            DefaultFinalTransformd(keys=['image', 'label', 'mask'])
+            DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not debug)
         ]
         data_list = _read_data_list(self.data_dir, self.metadata_path, "TRAIN")
         super().__init__(
@@ -142,7 +141,7 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
         self.data_dir = cfg.dataset.data_dir
         self.metadata_path = cfg.dataset.metadata_path
         transforms = [
-            DefaultInitTransformd(
+            DefaultInitTransformsd(
                 keys=['image', 'roi_a', 'roi_p', 'roi_d'],
                 label_keys=['roi_a', 'roi_p', 'roi_d'],
                 spacing=cfg.preprocess.spacing,
@@ -159,13 +158,12 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
             ),
             # Delete unused keys to save memory
             mt.DeleteItemsd(keys=['roi_a', 'roi_p', 'roi_d']) if not debug else None,
-            SaveTransformd(
+            SafeSaveImaged(
                 keys=['image', 'mask', 'roi_a', 'roi_p', 'roi_d'],
                 output_dir=os.path.join(cfg.run_dir, "eval_saved_samples"),
             ) if debug else None,
             RenameItemsd(mappings={'category': 'label'}),
-            mt.SelectItemsd(keys=['image', 'label', 'mask']) if not debug else None,
-            DefaultFinalTransformd(keys=['image', 'label', 'mask'])
+            DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not debug)
         ]
         data_list = _read_data_list(self.data_dir, self.metadata_path, ["VAL", "TEST"][test_eval])
         super().__init__(

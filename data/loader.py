@@ -6,7 +6,7 @@ import pandas as pd
 from monai.data import Dataset, CacheDataset, DataLoader, partition_dataset
 
 from utils import get_rank, get_world_size
-from .transforms import DefaultInitTransformd, DefaultFinalTransformd, RandomPatchTransformd, SaveTransformd
+from .transforms import DefaultInitTransformsd, DefaultFinalTransformsd, RandomPatchd, SafeSaveImaged
 
 
 class PartitionedDataLoader(DataLoader):
@@ -55,14 +55,14 @@ class TrainPartitionedDataLoader(PartitionedDataLoader):
         self.eval_fold = cfg.eval.fold
         self.keys = ['image', 'label']
         transforms = [
-            DefaultInitTransformd(
+            DefaultInitTransformsd(
                 keys=self.keys,
                 label_keys='label',
                 spacing=cfg.preprocess.spacing,
                 orientation=cfg.preprocess.orientation,
                 image_only=not debug
             ),
-            RandomPatchTransformd(
+            RandomPatchd(
                 keys=self.keys,
                 image_key='image',
                 mask_key='label',
@@ -70,11 +70,11 @@ class TrainPartitionedDataLoader(PartitionedDataLoader):
                 pos_ratio=cfg.train.pos_ratio,
                 patch_per_sample=cfg.train.patch_per_sample,
             ),
-            SaveTransformd(
+            SafeSaveImaged(
                 keys=self.keys,
                 output_dir=os.path.join(cfg.run_dir, f"train_saved_samples")
             ) if debug else None,
-            DefaultFinalTransformd(keys=self.keys)
+            DefaultFinalTransformsd(keys=self.keys, cleanup_keys=not debug)
         ]
         data_list = _read_data_list(
             self.data_dir, self.metadata_path, self.eval_fold, "TRAIN")
@@ -94,18 +94,18 @@ class EvalPartitionedDataLoader(PartitionedDataLoader):
         self.eval_fold = cfg.eval.fold
         self.keys = ['image', 'label']
         transforms = [
-            DefaultInitTransformd(
+            DefaultInitTransformsd(
                 keys=self.keys,
                 label_keys='label',
                 spacing=cfg.preprocess.spacing,
                 orientation=cfg.preprocess.orientation,
                 image_only=not debug
             ),
-            SaveTransformd(
+            SafeSaveImaged(
                 keys=self.keys,
                 output_dir=os.path.join(cfg.run_dir, f"eval_saved_samples")
             ) if debug else None,
-            DefaultFinalTransformd(keys=self.keys)
+            DefaultFinalTransformsd(keys=self.keys, cleanup_keys=not debug)
         ]
         data_list = _read_data_list(
             self.data_dir, self.metadata_path, self.eval_fold, "EVAL")
