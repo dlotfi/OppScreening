@@ -1,3 +1,4 @@
+import logging
 import os
 
 import torch
@@ -5,7 +6,7 @@ import torch.nn.functional as F
 
 from data import ShenzhenTrainDataLoader, ShenzhenEvalDataLoader
 from engine import DefaultEvaluator, DefaultTrainer, default_argument_parser, launch, AUROCMetric, ConfMatMetric
-from utils import load_config, sliding_patch_inference
+from utils import load_config, sliding_patch_inference, setup_logger
 
 
 class Evaluator(DefaultEvaluator):
@@ -103,6 +104,15 @@ class Evaluator(DefaultEvaluator):
 
 
 class Trainer(DefaultTrainer):
+
+    @classmethod
+    def build_logger(cls, cfg):
+        log_filter = logging.Filter()
+        # Suppress MONAI warning:
+        # Num foregrounds 0, Num backgrounds #, unable to generate class balanced samples, setting `pos_ratio` to 0.
+        log_filter.filter = lambda rec: \
+            (rec.levelname != "WARNING" or "Num foregrounds 0," not in rec.getMessage())
+        return setup_logger(cfg.run_dir, log_filter=log_filter)
 
     @classmethod
     def build_train_loader(cls, cfg, logger, seed, debug):

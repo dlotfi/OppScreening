@@ -12,16 +12,6 @@ from .comm import get_rank
 DEFAULT_LOG_BUFFER_SIZE: int = 1024 * 1024  # 1MB
 
 
-class DefaultLogFilter(logging.Filter):
-    def filter(self, record):
-        if record.levelno == logging.WARNING:
-            # Suppress MONAI warning:
-            # Num foregrounds 0, Num backgrounds #, unable to generate class balanced samples, setting `pos_ratio` to 0.
-            if "Num foregrounds 0," in record.getMessage():
-                return False
-        return True
-
-
 @functools.lru_cache()  # so that calling setup_logger multiple times won't add many handlers
 def setup_logger(
     output=None,
@@ -30,7 +20,7 @@ def setup_logger(
     enable_propagation: bool = False,
     configure_stdout: bool = True,
     capture_warnings: bool = True,
-    log_filter: logging.Filter | None = DefaultLogFilter(),
+    log_filter: logging.Filter | None = None,
 ):
     """
     Initialize the logger and set its verbosity level to "DEBUG".
@@ -42,6 +32,7 @@ def setup_logger(
         name (str): the root module name of this logger
         enable_propagation (bool): whether to propagate logs to the parent logger.
         configure_stdout (bool): whether to configure logging to stdout.
+        capture_warnings (bool): whether to capture warnings to the logger.
         log_filter (logging.Filter): a filter to apply to the logger.
 
 

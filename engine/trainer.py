@@ -71,10 +71,7 @@ class DefaultTrainer:
 
     @classmethod
     def build_logger(cls, cfg):
-        logger = setup_logger(cfg.run_dir)
-        logger.info(f"Start Training at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-        log_config(cfg, True, logger)
-        return logger
+        return setup_logger(cfg.run_dir)
 
     @classmethod
     def build_checkpoint_saver(cls, cfg, logger):
@@ -160,6 +157,8 @@ class DefaultTrainer:
         return loss.item(), lr, time.time() - start
 
     def train(self):
+        self.logger.info(f"Start Training at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        log_config(self.cfg, True, self.logger)
         # ---------------- training loop -----------------
         data_time = AverageMeter()
         batch_time = AverageMeter()
