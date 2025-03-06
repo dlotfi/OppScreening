@@ -9,7 +9,7 @@ import torch
 
 from data import TrainPartitionedDataLoader, EvalPartitionedDataLoader
 from models import build_model, create_ddp_model
-from utils import get_torch_device, setup_logger, log_config, set_deterministic, AverageMeter, TensorboardWriter
+from utils import get_torch_device, setup_logger, set_deterministic, AverageMeter, TensorboardWriter
 from .checkpoint import CheckpointSaver
 from .evaluator import DefaultEvaluator
 from .losses import build_loss
@@ -155,7 +155,6 @@ class DefaultTrainer:
 
     def train(self):
         self.logger.info(f"Start Training at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-        log_config(self.cfg, True, self.logger)
         # ---------------- training loop -----------------
         data_time = AverageMeter()
         batch_time = AverageMeter()

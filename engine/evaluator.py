@@ -9,7 +9,7 @@ import torch
 
 from data import EvalPartitionedDataLoader
 from models import build_model, create_ddp_model
-from utils import get_torch_device, setup_logger, log_config, set_deterministic
+from utils import get_torch_device, setup_logger, set_deterministic
 from .checkpoint import CheckpointSaver
 from .losses import build_loss
 from .metric import MetricBase, CumulativeMetricWrapper
@@ -43,10 +43,7 @@ class DefaultEvaluator:
 
     @classmethod
     def build_logger(cls, cfg):
-        logger = setup_logger(cfg.run_dir)
-        logger.info(f"Start Evaluation at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-        log_config(cfg, True, logger)
-        return logger
+        return setup_logger(cfg.run_dir)
 
     @classmethod
     def build_checkpoint_saver(cls, cfg, logger):
@@ -83,6 +80,7 @@ class DefaultEvaluator:
 
     @torch.no_grad()
     def evaluate(self, log_results=False):
+        self.logger.info(f"Start Evaluation at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
         self.model.eval()
         start = time.time()
         for batch_data in self.eval_loader:

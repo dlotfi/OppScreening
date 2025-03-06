@@ -147,17 +147,18 @@ def main(args):
 
     if args.eval_only:
         evaluator = Evaluator(cfg, args.debug)
+        evaluator.logger.log_params(cfg, args)
         evaluator.evaluate(log_results=True)
         return
 
     trainer = Trainer(cfg, args.debug)
+    trainer.logger.log_params(cfg, args)
     trainer.resume_or_load(resume=args.resume)
     trainer.train()
 
 
 def invoke_main() -> None:
     args = default_argument_parser().parse_args()
-    print("Command Line Args:", args)
     launch(
         main,
         args.num_gpus,

@@ -82,6 +82,8 @@ def setup_logger(
         fh.setFormatter(plain_formatter)
         logger.addHandler(fh)
 
+    logger.log_params = lambda *args, **kwargs: _log_params(logger, *args, **kwargs)
+
     return logger
 
 
@@ -94,7 +96,7 @@ def _cached_log_stream(filename):
     return io
 
 
-def log_config(cfg, log_monai_cfg: bool, logger):
+def _log_params(logger, cfg, args=None, log_monai_cfg=True):
     def _log_dict(d, indent=0):
         longest_key = max(len(k) for k, v in d.items() if not isinstance(v, dict))
         for key, value in d.items():
@@ -104,13 +106,12 @@ def log_config(cfg, log_monai_cfg: bool, logger):
             else:
                 logger.info(f"{' ' * indent}{key.ljust(longest_key)} = {value}")
     logger.info("=" * 40)
+    if args is not None:
+        _log_dict(vars(args))
+        logger.info("-" * 40)
     _log_dict(cfg.__dict__)
     if log_monai_cfg:
-        # use only the logger handler of type StreamHandler which is related to a file
-        file_streams = \
-            [h.stream for h in logger.root.handlers
-             if isinstance(h, logging.StreamHandler) and h.stream.name not in ('<stdout>', '<stderr>')]
-        for stream in file_streams:
-            print("-" * 40, file=stream, flush=True)
+        logger.info("-" * 40)
+        for stream in [h.stream for h in logger.root.handlers]:
             print_config(stream)
     logger.info("=" * 40)
