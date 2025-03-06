@@ -17,27 +17,32 @@ class PartitionedDataLoader(DataLoader):
         self.logger = logger
         self.debug = debug
         self.transforms = [t for t in transforms if t is not None]
-        partition_data = self.partition_data_between_processes(data_list, shuffle, seed, shuffle)
+        data_partition = self.get_data_partition_for_current_process(data_list, shuffle, seed, False)
+        if self.cfg.batch_size is None:
+            self.cfg.batch_size = get_world_size()
+        batch_size = self.get_batch_size_for_current_process(self.cfg.batch_size, True)
         if self.cfg.cache_rate:
             dataset = CacheDataset(
-                partition_data,
+                data_partition,
                 transform=self.transforms,
                 cache_rate=self.cfg.cache_rate,
                 num_workers=self.cfg.num_workers,
             )
         else:
-            dataset = Dataset(partition_data, transform=self.transforms)
-        logger.info(f"rank{get_rank()}, {self.__class__.__name__}: Number of samples: {len(dataset)}")
+            dataset = Dataset(data_partition, transform=self.transforms)
+        logger.info(f"{self.__class__.__name__} (rank{get_rank()}):  "
+                    f"Number of samples: {len(dataset)}  "
+                    f"Batch Size: {batch_size}")
         super().__init__(
             dataset=dataset,
-            batch_size=self.cfg.batch_size,
+            batch_size=batch_size,
             shuffle=shuffle,
             num_workers=self.cfg.num_workers,
             pin_memory=False
         )
 
     @classmethod
-    def partition_data_between_processes(cls, data_list, shuffle, seed, even_divisible):
+    def get_data_partition_for_current_process(cls, data_list, shuffle, seed, even_divisible):
         return partition_dataset(
             data=data_list,
             num_partitions=get_world_size(),
@@ -46,6 +51,18 @@ class PartitionedDataLoader(DataLoader):
             drop_last=False,
             even_divisible=even_divisible
         )[get_rank()]
+
+    @classmethod
+    def get_batch_size_for_current_process(cls, batch_size, even_divisible):
+        return len(
+            partition_dataset(
+                data=list(range(batch_size)),
+                num_partitions=get_world_size(),
+                shuffle=False,
+                drop_last=False,
+                even_divisible=even_divisible
+            )[get_rank()]
+        )
 
 
 class TrainPartitionedDataLoader(PartitionedDataLoader):
@@ -82,8 +99,10 @@ class TrainPartitionedDataLoader(PartitionedDataLoader):
             cfg.train,
             data_list=data_list,
             transforms=transforms,
-            seed=seed, logger=logger,
-            shuffle=True, debug=debug
+            seed=seed,
+            logger=logger,
+            shuffle=True,
+            debug=debug
         )
 
 
@@ -113,8 +132,10 @@ class EvalPartitionedDataLoader(PartitionedDataLoader):
             cfg.eval,
             data_list=data_list,
             transforms=transforms,
-            seed=0, logger=logger,
-            shuffle=False, debug=debug
+            seed=0,
+            logger=logger,
+            shuffle=False,
+            debug=debug
         )
 
 

@@ -42,7 +42,7 @@
         "resume_path": null
     },
     "eval": {
-        "batch_size": 1,
+        "batch_size": null,
         "num_workers": 8,
         "cache_rate": 1.0,
         "sw_patch_size": [48, 48, 48],
