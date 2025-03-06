@@ -9,8 +9,7 @@ import torch
 
 from data import TrainPartitionedDataLoader, EvalPartitionedDataLoader
 from models import build_model, create_ddp_model
-from utils import is_main_process, get_torch_device, setup_logger, log_config, \
-    set_deterministic, AverageMeter, TensorboardWriter
+from utils import get_torch_device, setup_logger, log_config, set_deterministic, AverageMeter, TensorboardWriter
 from .checkpoint import CheckpointSaver
 from .evaluator import DefaultEvaluator
 from .losses import build_loss
@@ -23,8 +22,6 @@ class DefaultTrainer:
     def __init__(self, cfg, debug, **kwargs):
         self.cfg = cfg
         self.debug = debug
-        if is_main_process():
-            os.makedirs(self.cfg.run_dir, exist_ok=True)
         # Populate all the attributes with the provided kwargs
         for key, value in kwargs.items():
             setattr(self, key, value)

@@ -1,19 +1,26 @@
+import json
 import os
-import importlib
+
+from easydict import EasyDict
+
+from .comm import is_main_process
 
 
 def load_config(config_file):
-    assert config_file.startswith('configs/'), 'config file setting must start with configs/'
-    temp_config_name = os.path.basename(config_file)
-    temp_module_name = os.path.splitext(temp_config_name)[0]
-    config = importlib.import_module("configs.%s" % temp_module_name)
-    cfg = config.config
+    with open(config_file, 'r') as f:
+        config = json.load(f)
+    cfg = EasyDict(config)
     if cfg.run_dir is None:
-        cfg.run_dir = os.path.join('runs', cfg.dataset.name, temp_module_name)
+        config_name = os.path.splitext(os.path.basename(config_file))[0]
+        cfg.run_dir = os.path.join('runs', cfg.dataset.name, config_name)
     c = 1
     run_dir = cfg.run_dir
     while os.path.exists(run_dir):
         run_dir = cfg.run_dir + f"_{c}"
         c += 1
     cfg.run_dir = run_dir
+    if is_main_process():
+        os.makedirs(cfg.run_dir, exist_ok=True)
+        with open(os.path.join(cfg.run_dir, 'config.json'), 'w') as f:
+            json.dump(cfg, f, indent=4)
     return cfg
