@@ -10,13 +10,13 @@ class CheckpointSaver:
         self.cfg = cfg
         self.distributed_rank = get_rank()
         self.checkpoint_dir = os.path.join(self.cfg.run_dir, "checkpoints")
-        os.makedirs(self.checkpoint_dir, exist_ok=True)
         self.logger = logger
 
     def save(self, model, optimizer, epoch, metrics_data, tag,
              best_metric=None, best_epoch=None):
         if self.distributed_rank != 0:
             return
+        os.makedirs(self.checkpoint_dir, exist_ok=True)
         checkpoint_path = os.path.join(self.checkpoint_dir, f"checkpoint_{tag}.pth")
         state = {
             'config': self.cfg.__dict__,
@@ -51,15 +51,14 @@ class CheckpointSaver:
                              (f" Missing keys: {missing_keys}" if missing_keys else ""))
             model.load_state_dict(state_dict, strict=False)
 
-    def load(self, checkpoint_path, model, optimizer=None):
+    def load(self, checkpoint_path, model, optimizer=None, just_model_state=False):
         if not os.path.isfile(checkpoint_path):
             raise FileNotFoundError(f"Checkpoint file not found: {checkpoint_path}")
-        checkpoint = torch.load(checkpoint_path, map_location=torch.device('cpu'))
-        just_model_weights = 'state_dict' not in checkpoint or set(checkpoint.keys()) == {'state_dict'}
+        checkpoint = torch.load(checkpoint_path, map_location=torch.device('cpu'), weights_only=False)
         model_state = checkpoint.pop('state_dict', checkpoint)
         self._load_state_dict(model, model_state)
-        if just_model_weights:
-            self.logger.info(f"Model weights were loaded from '{checkpoint_path}'")
+        if just_model_state:
+            self.logger.info(f"Model state was loaded from '{checkpoint_path}'")
             return
         optimizer_state = checkpoint.pop('optimizer')
         if optimizer is not None:

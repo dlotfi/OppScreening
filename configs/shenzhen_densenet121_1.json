@@ -38,8 +38,7 @@
         "patch_size": [48, 48, 48],
         "patch_fg_threshold": 0.01,
         "patch_per_sample": 32,
-        "pos_ratio": 0.75,
-        "resume_path": null
+        "pos_ratio": 0.75
     },
     "eval": {
         "batch_size": null,

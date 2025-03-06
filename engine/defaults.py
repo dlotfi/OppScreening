@@ -47,8 +47,14 @@ Run on multiple machines:
     parser.add_argument(
         "--resume",
         action="store_true",
-        help="Whether to attempt to resume from the checkpoint directory. "
+        help="Whether to attempt to resume from the checkpoint path (if provided). "
         "See documentation of `DefaultTrainer.resume_or_load()` for what it means.",
+    )
+    parser.add_argument(
+        "--ckpt-path",
+        type=str,
+        default=None,
+        help="Path to the checkpoint file to resume from."
     )
     parser.add_argument("--eval-only", action="store_true", help="perform evaluation only")
     parser.add_argument("--num-gpus", type=int, default=1, help="number of gpus *per machine*")

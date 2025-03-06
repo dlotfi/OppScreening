@@ -110,23 +110,21 @@ class DefaultTrainer:
         return DefaultEvaluator(cfg, debug, logger=logger, seed=seed, device=device,
                                 eval_loader=eval_loader, model=model, metrics=metrics)
 
-    def resume_or_load(self, resume=True):
+    def resume_or_load(self, ckpt_path=None, resume=False):
         """
-        If `resume==True` and `cfg.train.resume_path` provides a checkpoint path,
-        resume from the file. Resuming means loading all available states (eg. optimizer and
-        scheduler) and update epoch counter from the checkpoint. ``cfg.model.weights_path``
-        will not be used.
+        If `resume==True` and  `ckpt_path` provides a checkpoint path, resume from the file. Resuming means
+        loading all available states (e.g. optimizer and scheduler) and update epoch counter
+        from the checkpoint. ``cfg.model.weights_path`` will not be used.
 
         Otherwise, this is considered as an independent training. The method will load model
-        weights from the file `cfg.model.weights_path` (but will not load other states) and start
-        from epoch 0.
+        weights from the file `ckpt_path` or `cfg.model.weights_path` (but will not load other states).
 
         Args:
-            resume (bool): whether to do resume or not
+            resume (bool): whether to do resume or not.
+            ckpt_path (str): path to the checkpoint file to resume or just load the weights from.
         """
-        if resume and self.cfg.train.resume_path:
-            extra_info = self.checkpoint_saver.load(
-                self.cfg.train.resume_path, self.model, self.optimizer)
+        if resume and ckpt_path:
+            extra_info = self.checkpoint_saver.load(ckpt_path, self.model, self.optimizer)
             self.start_epoch = extra_info["epoch"] + 1
             if extra_info["best_metric"] is not None:
                 main_metric_name, self.best_metric = \
@@ -134,8 +132,9 @@ class DefaultTrainer:
                 self.main_metric = next(m for m in self.metrics if m.name == main_metric_name)
                 self.best_epoch = extra_info["best_epoch"]
             self.logger.info(f"Resume training from epoch {self.start_epoch}...")
-        elif self.cfg.model.weights_path:
-            self.checkpoint_saver.load(self.cfg.model.weights_path, self.model)
+        elif ckpt_path or self.cfg.model.weights_path:
+            self.checkpoint_saver.load(
+                ckpt_path or self.cfg.model.weights_path, self.model, just_model_state=True)
 
     def train_batch(self, batch_data):
         self.model.train()

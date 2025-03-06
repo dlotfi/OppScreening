@@ -37,7 +37,11 @@ class DefaultEvaluator:
             self.model = self.build_model(self.cfg).to(self.device)
             self.model = create_ddp_model(self.model)
             checkpoint_saver = self.build_checkpoint_saver(self.cfg, self.logger)
-            checkpoint_saver.load(self.model.weights_path, self.model)
+            ckpt_path = kwargs.get("ckpt_path", None) or self.model.weights_path
+            if ckpt_path:
+                checkpoint_saver.load(ckpt_path, self.model, just_model_state=True)
+            else:
+                raise ValueError("No checkpoint path provided")
         if not hasattr(self, "metrics"):
             self.metrics = self.build_metrics(self.cfg)
 
@@ -93,9 +97,9 @@ class DefaultEvaluator:
         eval_time = time.time() - start
         if log_results:
             # --------- logging evaluation result ----------
-            metrics_str = " ".join(m.format_for_log(metrics_data[m.name]) for m in self.metrics)
+            metrics_str = "\n".join(m.format_for_log(metrics_data[m.name]) for m in self.metrics)
             self.logger.info(
-                f"Evaluation-Time {eval_time:.3f} " +
+                f"Evaluation-Time {eval_time:.3f}\n" +
                 metrics_str
             )
 

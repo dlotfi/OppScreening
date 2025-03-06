@@ -146,14 +146,14 @@ def main(args):
         os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
 
     if args.eval_only:
-        evaluator = Evaluator(cfg, args.debug)
+        evaluator = Evaluator(cfg, args.debug, ckpt_path=args.ckpt_path)
         evaluator.logger.log_params(cfg, args)
         evaluator.evaluate(log_results=True)
         return
 
     trainer = Trainer(cfg, args.debug)
     trainer.logger.log_params(cfg, args)
-    trainer.resume_or_load(resume=args.resume)
+    trainer.resume_or_load(ckpt_path=args.ckpt_path, resume=args.resume)
     trainer.train()
 
 
