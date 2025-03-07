@@ -69,7 +69,8 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
                 missing_keys_handler=_add_zero_mask_like_image,
                 resample_labels_to_match_images=True,
                 lazy=True,
-                image_only=not debug
+                image_only=not debug,
+                log_stats=logger.name if debug else False
             ),
             MultiLabelToBinaryMaskd(
                 keys=['roi_a', 'roi_p', 'roi_d'],
@@ -155,7 +156,8 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
                 missing_keys_handler=_add_zero_mask_like_image,
                 resample_labels_to_match_images=True,
                 lazy=True,
-                image_only=not debug
+                image_only=not debug,
+                log_stats=logger.name if debug else False
             ),
             MultiLabelToBinaryMaskd(
                 keys=['roi_a', 'roi_p', 'roi_d'],
@@ -193,12 +195,12 @@ if __name__ == "__main__":
     from utils import setup_logger, TraceObjectsOnly, DefaultEasyDict
     from monai.utils import WorkflowProfiler
 
-    os.environ["MONAI_DEBUG"] = "True"
+    # os.environ["MONAI_DEBUG"] = "True"
     cfg = DefaultEasyDict({
         "run_dir": "runs",
         "dataset": {
             "data_dir": "datasets/Shenzhen_Hospital",
-            "metadata_path": "datasets/Shenzhen_Hospital/metadata.csv",
+            "metadata_path": "datasets/Shenzhen_Hospital/metadata_debug.csv",
             "categories": ["Normal", "PDAC", "Cystadenoma", "PNET", "SPT", "IPMN", "Other"]
         },
         "preprocess": {
@@ -220,9 +222,9 @@ if __name__ == "__main__":
         }
     })
 
-    logger = setup_logger()
-    train_loader = ShenzhenTrainDataLoader(cfg, logger, seed=0, debug=False)
-    eval_loader = ShenzhenEvalDataLoader(cfg, logger, debug=False)
+    logger = setup_logger(name="TestShenzhenDataLoader", debug=True)
+    train_loader = ShenzhenTrainDataLoader(cfg, logger, seed=0, debug=True)
+    eval_loader = ShenzhenEvalDataLoader(cfg, logger, debug=True)
     print("Train data loader ....")
     with WorkflowProfiler(TraceObjectsOnly(train_loader.transforms)) as wp:
         for _ in train_loader:

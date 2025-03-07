@@ -12,17 +12,20 @@ from utils import is_main_process
 
 
 class TransformsBundle(mt.MapTransform):
-    def __init__(self, keys: KeysCollection):
+    def __init__(self, keys: KeysCollection, log_stats: bool | str = False):
         super().__init__(keys)
         self.transforms = None
+        self.log_stats = log_stats
 
-    def __call__(self, data, threading=False):
+    def __call__(self, data, threading=False, lazy=False):
         if self.transforms is None:
             self.transforms = [t for t in self.get_transforms() if t is not None]
         result = execute_compose(
             data=data,
             transforms=self.transforms,
             threading=threading,
+            log_stats=self.log_stats,
+            lazy=lazy
         )
         return result
 
@@ -31,7 +34,7 @@ class TransformsBundle(mt.MapTransform):
         raise NotImplementedError
 
 
-class DefaultInitTransformsd(TransformsBundle):
+class DefaultInitTransformsd(TransformsBundle, mt.LazyTransform):
     def __init__(
             self,
             keys: KeysCollection,
@@ -41,9 +44,11 @@ class DefaultInitTransformsd(TransformsBundle):
             missing_keys_handler: Optional[Callable] = None,
             image_only: bool = True,
             resample_labels_to_match_images: bool = False,
-            lazy: bool = True
+            lazy: bool = True,
+            log_stats: bool | str = False,
     ):
-        super().__init__(keys)
+        TransformsBundle.__init__(self, keys, log_stats)
+        mt.LazyTransform.__init__(self, lazy)
         self.label_keys = ensure_tuple(label_keys)
         self.spacing = spacing
         self.orientation = orientation
@@ -55,7 +60,7 @@ class DefaultInitTransformsd(TransformsBundle):
             warnings.warn(
                 "resample_labels_to_match_images is set to True, but there are multiple image keys. "
                 "The first image key will be used as the reference for resampling labels.")
-        self.lazy = lazy
+        # self.lazy = lazy
 
     def get_transforms(self):
         interpolation_mode = 'bilinear' if self.resample_labels_to_match_images else \
@@ -92,7 +97,7 @@ class DefaultFinalTransformsd(TransformsBundle):
     def get_transforms(self):
         return [
             mt.SelectItemsd(keys=self.keys) if self.cleanup_keys else None,
-            mt.EnsureTyped(keys=self.keys),
+            mt.EnsureTyped(keys=self.keys) if self.cleanup_keys else EnsureTypeAll(),
             mt.ToTensord(keys=self.keys),
         ]
 
@@ -189,3 +194,17 @@ class SafeLoadImaged(mt.LoadImaged):
             self.missing_keys_handler(loaded_dict, missing_keys)
 
         return loaded_dict
+
+
+class EnsureTypeAll(mt.Transform):
+    backend = mt.EnsureType.backend
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__()
+        self.converter = mt.EnsureType(*args, **kwargs)
+
+    def __call__(self, data):
+        d = dict(data)
+        for key in d.keys():
+            d[key] = self.converter(d[key])
+        return d

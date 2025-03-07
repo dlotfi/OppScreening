@@ -50,6 +50,8 @@ def set_deterministic(seed, deterministic_algorithms, logger=None):
     )
     # torch.backends.cudnn.benchmark = True
     os.environ["PYTHONHASHSEED"] = str(seed)
+    if deterministic_algorithms:
+        os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
 
 
 def sliding_patch_inference(

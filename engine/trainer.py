@@ -66,7 +66,7 @@ class DefaultTrainer:
 
     @classmethod
     def build_logger(cls, cfg):
-        return setup_logger(cfg.run_dir)
+        return setup_logger(cfg.run_dir, name="Train")
 
     @classmethod
     def build_checkpoint_saver(cls, cfg, logger):

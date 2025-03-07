@@ -5,7 +5,7 @@ import os
 import sys
 import warnings
 
-from monai.config import print_config
+from monai.config import print_debug_info
 
 from .comm import get_rank
 
@@ -21,6 +21,7 @@ def setup_logger(
     configure_stdout: bool = True,
     capture_warnings: bool = True,
     log_filter: logging.Filter | None = None,
+    debug=False,
 ):
     """
     Initialize the logger and set its verbosity level to "DEBUG".
@@ -34,13 +35,14 @@ def setup_logger(
         configure_stdout (bool): whether to configure logging to stdout.
         capture_warnings (bool): whether to capture warnings to the logger.
         log_filter (logging.Filter): a filter to apply to the logger.
+        debug (bool): whether to enable debug level logging.
 
 
     Returns:
         logging.Logger: a logger
     """
     logger = logging.getLogger(name)
-    logger.setLevel(logging.DEBUG)
+    logger.setLevel(logging.DEBUG if debug else logging.INFO)
     logger.propagate = enable_propagation
     distributed_rank = get_rank()
 
@@ -62,7 +64,6 @@ def setup_logger(
     # stdout logging: master only
     if configure_stdout and distributed_rank == 0:
         ch = logging.StreamHandler(stream=sys.stdout)
-        ch.setLevel(logging.DEBUG)
         formatter = plain_formatter
         ch.setFormatter(formatter)
         logger.addHandler(ch)
@@ -78,7 +79,6 @@ def setup_logger(
         os.makedirs(os.path.dirname(filename), exist_ok=True)
 
         fh = logging.StreamHandler(_cached_log_stream(filename))
-        fh.setLevel(logging.DEBUG)
         fh.setFormatter(plain_formatter)
         logger.addHandler(fh)
 
@@ -111,7 +111,7 @@ def _log_params(logger, cfg, args=None, log_monai_cfg=True):
         logger.info("-" * 40)
     _log_dict(cfg.to_dict())
     if log_monai_cfg:
-        logger.info("-" * 40)
-        for stream in [h.stream for h in logger.root.handlers]:
-            print_config(stream)
+        for h in logger.handlers:
+            if h.stream.name != "<stdout>":
+                print_debug_info(h.stream)
     logger.info("=" * 40)

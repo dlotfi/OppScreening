@@ -1,5 +1,4 @@
 import logging
-import os
 from functools import partial
 
 import torch
@@ -133,7 +132,7 @@ class Trainer(DefaultTrainer):
         # Num foregrounds 0, Num backgrounds #, unable to generate class balanced samples, setting `pos_ratio` to 0.
         log_filter.filter = lambda rec: \
             (rec.levelname != "WARNING" or "Num foregrounds 0," not in rec.getMessage())
-        return setup_logger(cfg.run_dir, log_filter=log_filter)
+        return setup_logger(cfg.run_dir, name="Train", log_filter=log_filter)
 
     @classmethod
     def build_train_loader(cls, cfg, logger, seed, debug):
@@ -163,10 +162,6 @@ class Trainer(DefaultTrainer):
 
 def main(args):
     cfg = load_config(args.config_file)
-    if args.debug:
-        os.environ["MONAI_DEBUG"] = "True"
-    if cfg.deterministic_algorithms:
-        os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
 
     if args.eval_only:
         evaluator = Evaluator(cfg, args.debug, ckpt_path=args.ckpt_path)

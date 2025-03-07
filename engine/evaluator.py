@@ -45,7 +45,7 @@ class DefaultEvaluator:
 
     @classmethod
     def build_logger(cls, cfg):
-        return setup_logger(cfg.run_dir)
+        return setup_logger(cfg.run_dir, name="Evaluate")
 
     @classmethod
     def build_checkpoint_saver(cls, cfg, logger):
