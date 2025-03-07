@@ -51,58 +51,86 @@ class CumulativeMetricWrapper(MetricBase):
         return self.metric(y_pred, y, **kwargs)
 
 
-class CumulativeMetricUnreducedWrapper(CumulativeMetricWrapper):
+class CumulativeMetricUnreducedWrapper(CumulativeMetricWrapper, ABC):
     def __init__(self, metric: CumulativeIterationMetric, name: str,
-                 category_names: Sequence[str], require_binarized_pred: bool = True):
+                 category_names: Sequence[str], average: Average = Average.MICRO,
+                 require_binarized_pred: bool = True):
         self.category_names = category_names
+        assert average in [Average.MACRO, Average.MICRO], "Only macro and micro averaging are supported."
+        self.average = average
         super().__init__(metric, name, require_binarized_pred)
 
-    @classmethod
-    def average(cls, metric_data):
-        # macro-average of the categories
-        if isinstance(metric_data, (list, np.ndarray)):
-            return np.nanmean(metric_data)
-        elif isinstance(metric_data, torch.Tensor):
-            return metric_data.nanmean().item()
-        else:
-            return metric_data
+    @abstractmethod
+    def aggregate(self):
+        raise NotImplementedError
 
     def get_value(self, metric_data):
-        return self.average(metric_data)
+        return metric_data[self.average]
 
     def format_for_log(self, metric_data, postfix=""):
-        fmt_str = f"{self.name}{postfix}_Avg: {self.average(metric_data):.4f}"
-        assert len(metric_data) == len(self.category_names), \
+        assert all(key in metric_data for key in [Average.MICRO, Average.MACRO, Average.NONE]), \
+            "Metric data should contain micro_avg, macro_avg, and categories."
+        fmt_str = f"{self.name}{postfix}_Micro_Avg: {metric_data[Average.MICRO]:.4f}, " \
+                  f"{self.name}{postfix}_Macro_Avg: {metric_data[Average.MACRO]:.4f}"
+        assert len(metric_data[Average.NONE]) == len(self.category_names), \
             "Number of categories should match the number of metric values."
         cats_str = []
         for i, category_name in enumerate(self.category_names):
-            cats_str.append(f"{category_name}: {metric_data[i]:.4f}")
-        fmt_str += " (" + ", ".join(cats_str) + ")"
+            cats_str.append(f"{category_name}: {metric_data[Average.NONE][i]:.4f}")
+        fmt_str += ", (" + ", ".join(cats_str) + ")"
         return fmt_str
 
     def get_values_to_write(self, metric_data, postfix=""):
-        scalars = [(f"{self.name}{postfix}_Avg", self.average(metric_data))]
-        assert len(metric_data) == len(self.category_names), \
+        assert all(key in metric_data for key in [Average.MICRO, Average.MACRO, Average.NONE]), \
+            "Metric data should contain micro_avg, macro_avg, and categories."
+        scalars = [(f"{self.name}{postfix}_Micro_Avg", metric_data[Average.MICRO]),
+                   (f"{self.name}{postfix}_Macro_Avg", metric_data[Average.MACRO])]
+        assert len(metric_data[Average.NONE]) == len(self.category_names), \
             "Number of categories should match the number of metric values."
         for i, category_name in enumerate(self.category_names):
-            scalars.append((f"{self.name}{postfix}_{category_name}", metric_data[i]))
+            scalars.append((f"{self.name}{postfix}_{category_name}", metric_data[Average.NONE][i]))
         return scalars
 
 
 class AUROCMetric(CumulativeMetricUnreducedWrapper):
-    def __init__(self, name: str, category_names: Sequence[str]):
-        super().__init__(ROCAUCMetric(average=Average.NONE), name=name,
-                         category_names=category_names, require_binarized_pred=False)
+    def __init__(self, name: str, category_names: Sequence[str], average: Average = Average.MICRO):
+        super().__init__(ROCAUCMetric(),
+                         name=name, category_names=category_names,
+                         average=average, require_binarized_pred=False)
+
+    def aggregate(self):
+        micro = self.metric.aggregate(average=Average.MICRO)
+        per_category = self.metric.aggregate(average=Average.NONE)
+        # metric.aggregate(average=Average.MACRO) does not ignore nans
+        macro = np.nanmean(per_category)
+        return {
+            Average.MICRO: micro,
+            Average.MACRO: macro,
+            Average.NONE: per_category
+        }
 
 
 class ConfMatMetric(CumulativeMetricUnreducedWrapper):
     def __init__(self, name: str, category_names: Sequence[str],
-                 metric_name: Sequence[str] | str = "accuracy"):
-        super().__init__(ConfusionMatrixMetric(metric_name=metric_name, reduction=MetricReduction.MEAN_BATCH),
-                         name=name, category_names=category_names, require_binarized_pred=True)
+                 metric_name: Sequence[str] | str = "accuracy",
+                 average: Average = Average.MICRO):
+        super().__init__(ConfusionMatrixMetric(metric_name=metric_name, reduction=MetricReduction.NONE),
+                         name=name, category_names=category_names,
+                         average=average, require_binarized_pred=True)
 
     def get_value(self, metric_data):
-        return self.average(metric_data[0])  # macro-average for the first metric
+        return metric_data[0][self.average]  # first metric
+
+    def aggregate(self):
+        micro = self.metric.aggregate(reduction=MetricReduction.SUM)
+        per_category = self.metric.aggregate(reduction=MetricReduction.SUM_BATCH)
+        macro = [cat_metric.nanmean() for cat_metric in per_category]
+        num_metrics = len(self.metric.metric_name)
+        return [{
+            Average.MICRO: micro[i].item(),
+            Average.MACRO: macro[i].item(),
+            Average.NONE: per_category[i].tolist()
+        } for i in range(num_metrics)]
 
     def format_for_log(self, metric_data, postfix=""):
         metrics_str = []

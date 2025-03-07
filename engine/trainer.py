@@ -1,6 +1,4 @@
-import os
 import time
-from datetime import datetime
 from typing import List
 
 from monai.metrics import LossMetric
@@ -153,7 +151,7 @@ class DefaultTrainer:
         return loss.item(), lr, time.time() - start
 
     def train(self):
-        self.logger.info(f"Start Training at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        self.logger.info(f"Start Training ...")
         # ---------------- training loop -----------------
         data_time = AverageMeter()
         batch_time = AverageMeter()

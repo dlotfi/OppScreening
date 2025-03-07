@@ -1,6 +1,4 @@
-import os
 import time
-from datetime import datetime
 from typing import List
 
 from monai.metrics import LossMetric
@@ -84,7 +82,7 @@ class DefaultEvaluator:
 
     @torch.no_grad()
     def evaluate(self, log_results=False):
-        self.logger.info(f"Start Evaluation at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        self.logger.info(f"Start Evaluation ...")
         self.model.eval()
         start = time.time()
         for batch_data in self.eval_loader:

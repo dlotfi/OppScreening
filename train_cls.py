@@ -22,8 +22,10 @@ class Evaluator(DefaultEvaluator):
         return [
             AUROCMetric(name="AUROC", category_names=ShenzhenEvalDataLoader.CATEGORY_NAMES),
             ConfMatMetric(name="ConfMat", category_names=ShenzhenEvalDataLoader.CATEGORY_NAMES,
-                          metric_name=["accuracy", "f1_score"]),
+                          metric_name=["accuracy", "f1_score", "precision", "recall"]),
             AUROCMetric(name="Patch_AUROC", category_names=ShenzhenEvalDataLoader.CATEGORY_NAMES),
+            ConfMatMetric(name="Patch_ConfMat", category_names=ShenzhenEvalDataLoader.CATEGORY_NAMES,
+                          metric_name=["accuracy", "f1_score", "precision", "recall"]),
         ]
 
     @torch.no_grad()
