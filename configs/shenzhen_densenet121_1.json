@@ -10,8 +10,6 @@
     },
     "model": {
         "name": "DenseNet121",
-        "deep_supervision": false,
-        "weights_path": null,
         "input_size": [48, 48, 48]
     },
     "preprocess": {
@@ -31,7 +29,6 @@
             "name": "PolyLR"
         },
         "max_epochs": 100,
-        "log_freq": null,
         "batch_size": 32,
         "num_workers": 8,
         "cache_rate": 1.0,
@@ -41,7 +38,6 @@
         "pos_ratio": 0.75
     },
     "eval": {
-        "batch_size": null,
         "num_workers": 8,
         "cache_rate": 1.0,
         "sw_patch_size": [48, 48, 48],

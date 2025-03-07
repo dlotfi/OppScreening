@@ -109,7 +109,7 @@ def _log_params(logger, cfg, args=None, log_monai_cfg=True):
     if args is not None:
         _log_dict(vars(args))
         logger.info("-" * 40)
-    _log_dict(cfg.__dict__)
+    _log_dict(cfg.to_dict())
     if log_monai_cfg:
         logger.info("-" * 40)
         for stream in [h.stream for h in logger.root.handlers]:

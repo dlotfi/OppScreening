@@ -1,0 +1,52 @@
+{
+    "seed": 42,
+    "deterministic_algorithms": true,
+    "run_dir": "DIRECTORY_TO_SAVE_LOGS_AND_RESULTS (OPTIONAL)",
+    "dataset": {
+        "name": "DATASET_NAME",
+        "data_dir": "ROOT_DIR_OF_DATASET",
+        "metadata_path": "PATH_TO_METADATA_CSV_FILE",
+        "num_classes": 7
+    },
+    "model": {
+        "name": "ARCHITECTURE_NAME",
+        "deep_supervision": false,
+        "weights_path": "PATH_TO_WEIGHTS_FILE (OPTIONAL)",
+        "input_size": [48, 48, 48]
+    },
+    "preprocess": {
+        "spacing": [1, 1, 1],
+        "orientation": "RAS"
+    },
+    "train": {
+        "loss": {
+            "name": "CrossEntropy"
+        },
+        "optimizer": {
+            "name": "Adam",
+            "lr": 1e-4,
+            "weight_decay": 1e-5
+        },
+        "scheduler": {
+            "name": "PolyLR"
+        },
+        "max_epochs": 100,
+        "log_freq": null,  // If null, logs will be printed every epoch, otherwise every log_freq iterations
+        "batch_size": 8,  // This size will be partitioned among the GPUs (each will get batch_size // world_size)
+        "num_workers": 8,
+        "cache_rate": 1.0,
+        "patch_size": [96, 96, 96],
+        "patch_fg_threshold": 0.05,
+        "patch_per_sample": 8,  // The final batch feeding to the model will have (batch_size_per_gpu * patch_per_sample) samples
+        "pos_ratio": 0.5
+    },
+    "eval": {
+        "batch_size": null,  // If null, batch_size will be the same as world_size (if the size of samples are different, batch_size should be always set to wolrd_size)
+        "num_workers": 8,
+        "cache_rate": 1.0,
+        "sw_patch_size": [96, 96, 96],
+        "sw_patch_fg_threshold": 0.05,
+        "sw_batch_size": 64,  // The final batch feeding to the model during inference will have (batch_size_per_gpu * sw_batch_size) samples
+        "sw_overlap": 0.25
+    }
+}

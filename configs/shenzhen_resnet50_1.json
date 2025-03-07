@@ -10,7 +10,6 @@
     },
     "model": {
         "name": "ResNet50",
-        "deep_supervision": false,
         "weights_path": "weights/resnet_50_23dataset.pth",
         "input_size": [48, 48, 48]
     },
@@ -31,7 +30,6 @@
             "name": "PolyLR"
         },
         "max_epochs": 100,
-        "log_freq": null,
         "batch_size": 8,
         "num_workers": 8,
         "cache_rate": 1.0,
@@ -41,7 +39,6 @@
         "pos_ratio": 0.75
     },
     "eval": {
-        "batch_size": null,
         "num_workers": 8,
         "cache_rate": 1.0,
         "sw_patch_size": [48, 48, 48],
