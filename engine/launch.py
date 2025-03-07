@@ -9,6 +9,7 @@ from utils import comm
 __all__ = ["DEFAULT_TIMEOUT", "launch"]
 
 DEFAULT_TIMEOUT = timedelta(minutes=30)
+
 # A wrokaround for "RuntimeError: received 0 items of ancdata"
 # See https://github.com/pytorch/pytorch/issues/973 for more info
 mp.set_sharing_strategy('file_system')
@@ -126,4 +127,8 @@ def _distributed_worker(
     # See: https://github.com/facebookresearch/maskrcnn-benchmark/issues/172
     comm.synchronize()
 
-    main_func(*args)
+    try:
+        main_func(*args)
+    finally:
+        # Clean up the process group after the main function completes
+        dist.destroy_process_group()
