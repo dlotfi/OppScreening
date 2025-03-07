@@ -6,11 +6,12 @@
         "name": "Shenzhen_Hospital",
         "data_dir": "datasets/Shenzhen_Hospital",
         "metadata_path": "datasets/Shenzhen_Hospital/metadata.csv",
-        "num_classes": 7
+        "categories": ["Normal", "PDAC", "Cystadenoma", "PNET", "SPT", "IPMN", "Other"]
     },
     "model": {
         "name": "DenseNet121",
-        "input_size": [48, 48, 48]
+        "input_size": [48, 48, 48],
+        "num_classes": 7
     },
     "preprocess": {
         "spacing": [0.8, 0.8, 0.8],

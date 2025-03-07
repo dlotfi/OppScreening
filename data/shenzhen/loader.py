@@ -12,22 +12,18 @@ from data.shenzhen.transforms import MultiLabelToBinaryMaskd, RenameItemsd, \
     FgBgThresholdToIndicesd, BinaryMaskToGlobalLabeld
 from data.transforms import DefaultInitTransformsd, DefaultFinalTransformsd, RandomPatchd, SafeSaveImaged
 
-SHENZHEN_PANCREAS_CLASSES = {
-    "Normal": 0,
-    "PDAC": 1,
-    "Cystadenoma": 2,
-    "PNET": 3,
-    "SPT": 4,
-    "IPMN": 5,
-    "Other": 6
-}
 
-
-def _read_data_list(data_dir, metadata_path, split) -> List:
+def _read_data_list(data_dir: str, metadata_path: str, split: str,
+                    all_categories_names: List[str], binary_category: bool) -> List:
     data_df = pd.read_csv(metadata_path, dtype={"ROIs": "string"})
     data_df["ROIs"] = data_df["ROIs"].apply(lambda x: "" if pd.isna(x) else x)
     ct_dir = os.path.join(data_dir, "CTs")
     roi_dir = os.path.join(data_dir, "ROIs")
+
+    def category_id(category_name):
+        cat_id = all_categories_names.index(category_name)
+        return int(cat_id > 0) if binary_category else cat_id
+
     data = []
     for _, row in data_df.iterrows():
         if split != row["Split"]:
@@ -40,7 +36,7 @@ def _read_data_list(data_dir, metadata_path, split) -> List:
             "roi_p": f'{roi_dir}/{row["ExaminationNo"]}P.nii.gz' if "P" in row["ROIs"] else None,
             "roi_d": f'{roi_dir}/{row["ExaminationNo"]}D.nii.gz' if "D" in row["ROIs"] else None,
             "valid_rois": [phase in row["ROIs"] for phase in ("A", "P", "D")],
-            "category": SHENZHEN_PANCREAS_CLASSES[row["Category"]]
+            "category": category_id(row["Category"])
         }
         data.append(data_item)
     return data
@@ -59,6 +55,9 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
     def __init__(self, cfg, logger, seed, debug=False):
         self.data_dir = cfg.dataset.data_dir
         self.metadata_path = cfg.dataset.metadata_path
+        self.binary_category = cfg.train.binary_category
+        self.category_names = cfg.dataset.category_names \
+            if not self.binary_category else ["Normal", "Abnormal"]
         keys = ['image', 'mask'] + (['roi_a', 'roi_p', 'roi_d'] if debug else [])
         interpolation_mode = ['bilinear', 'nearest'] + (['nearest'] * 3 if debug else [])
         transforms = [
@@ -102,7 +101,7 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
             # mt.RandFlipd(keys='image', spatial_axis=[0, 1, 2], prob=0.5),  # Not useful if lesion characteristics depend on orientation
             mt.RandRotated(keys=keys, mode=interpolation_mode, range_x=0.1, range_y=0.1, range_z=0.1, prob=0.5),
             mt.RandZoomd(keys=keys, mode=interpolation_mode, min_zoom=0.9, max_zoom=1.1, prob=0.5),
-            mt.RandGridDistortiond(keys='image', prob=0.5, distort_limit=0.02),
+            mt.RandGridDistortiond(keys='image', distort_limit=0.02, prob=0.5),
             mt.RandAdjustContrastd(keys='image', gamma=(0.7, 1.5), prob=0.5),
             mt.RandShiftIntensityd(keys='image', offsets=0.05, prob=0.5),
             mt.RandHistogramShiftd(keys='image', num_control_points=3, prob=0.5),
@@ -122,7 +121,13 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
             RenameItemsd(mappings={'mask_label': 'label'}),
             DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not debug)
         ]
-        data_list = _read_data_list(self.data_dir, self.metadata_path, "TRAIN")
+        data_list = _read_data_list(
+            data_dir=self.data_dir,
+            metadata_path=self.metadata_path,
+            split="TRAIN",
+            all_categories_names=cfg.dataset.categories,
+            binary_category=self.binary_category
+        )
         super().__init__(
             cfg.train, 
             data_list=data_list,
@@ -135,11 +140,12 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
 
 
 class ShenzhenEvalDataLoader(PartitionedDataLoader):
-    CATEGORY_NAMES = list(SHENZHEN_PANCREAS_CLASSES.keys())
-
     def __init__(self, cfg, logger, debug=False, test_eval=False):
         self.data_dir = cfg.dataset.data_dir
         self.metadata_path = cfg.dataset.metadata_path
+        self.binary_category = cfg.eval.binary_category
+        self.category_names = cfg.dataset.category_names \
+            if not self.binary_category else ["Normal", "Abnormal"]
         transforms = [
             DefaultInitTransformsd(
                 keys=['image', 'roi_a', 'roi_p', 'roi_d'],
@@ -165,7 +171,13 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
             RenameItemsd(mappings={'category': 'label'}),
             DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not debug)
         ]
-        data_list = _read_data_list(self.data_dir, self.metadata_path, ["VAL", "TEST"][test_eval])
+        data_list = _read_data_list(
+            data_dir=self.data_dir,
+            metadata_path=self.metadata_path,
+            split=["VAL", "TEST"][test_eval],
+            all_categories_names=cfg.dataset.categories,
+            binary_category=self.binary_category
+        )
         super().__init__(
             cfg.eval,
             data_list=data_list,
@@ -178,16 +190,16 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
 
 
 if __name__ == "__main__":
-    from utils import setup_logger, TraceObjectsOnly
-    from easydict import EasyDict
+    from utils import setup_logger, TraceObjectsOnly, DefaultEasyDict
     from monai.utils import WorkflowProfiler
 
     os.environ["MONAI_DEBUG"] = "True"
-    cfg = EasyDict({
+    cfg = DefaultEasyDict({
         "run_dir": "runs",
         "dataset": {
             "data_dir": "datasets/Shenzhen_Hospital",
-            "metadata_path": "datasets/Shenzhen_Hospital/metadata.csv"
+            "metadata_path": "datasets/Shenzhen_Hospital/metadata.csv",
+            "categories": ["Normal", "PDAC", "Cystadenoma", "PNET", "SPT", "IPMN", "Other"]
         },
         "preprocess": {
             "spacing": (0.8, 0.8, 0.8),
@@ -203,7 +215,6 @@ if __name__ == "__main__":
             "pos_ratio": 0.75,
         },
         "eval": {
-            "batch_size": 1,
             "num_workers": 0,
             "cache_rate": 0.0,
         }
@@ -214,9 +225,9 @@ if __name__ == "__main__":
     eval_loader = ShenzhenEvalDataLoader(cfg, logger, debug=False)
     print("Train data loader ....")
     with WorkflowProfiler(TraceObjectsOnly(train_loader.transforms)) as wp:
-        for data in train_loader:
+        for _ in train_loader:
             print(wp.get_times_summary_pd().to_string())
     print("Eval data loader ....")
     with WorkflowProfiler(TraceObjectsOnly(eval_loader.transforms)) as wp:
-        for data in eval_loader:
+        for _ in eval_loader:
             print(wp.get_times_summary_pd().to_string())

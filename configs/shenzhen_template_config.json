@@ -6,13 +6,13 @@
         "name": "DATASET_NAME",
         "data_dir": "ROOT_DIR_OF_DATASET",
         "metadata_path": "PATH_TO_METADATA_CSV_FILE",
-        "num_classes": 7
+        "categories": ["Normal", "PDAC", "Cystadenoma", "PNET", "SPT", "IPMN", "Other"]
     },
     "model": {
         "name": "ARCHITECTURE_NAME",
-        "deep_supervision": false,
         "weights_path": "PATH_TO_WEIGHTS_FILE (OPTIONAL)",
-        "input_size": [48, 48, 48]
+        "input_size": [48, 48, 48],
+        "num_classes": 7  // It should be 2 if binary_category is true for training
     },
     "preprocess": {
         "spacing": [1, 1, 1],
@@ -30,6 +30,7 @@
         "scheduler": {
             "name": "PolyLR"
         },
+        "binary_category": false,  // If true, the data will be treated as a binary classification problem during training
         "max_epochs": 100,
         "log_freq": null,  // If null, logs will be printed every epoch, otherwise every log_freq iterations
         "batch_size": 8,  // This size will be partitioned among the GPUs (each will get batch_size // world_size)
@@ -41,6 +42,7 @@
         "pos_ratio": 0.5
     },
     "eval": {
+        "binary_category": false,  // If true, the data will be treated as a binary classification problem during evaluation
         "batch_size": null,  // If null, batch_size will be the same as world_size (if the size of samples are different, batch_size should be always set to wolrd_size)
         "num_workers": 8,
         "cache_rate": 1.0,

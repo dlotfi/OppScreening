@@ -4,9 +4,10 @@ from monai.networks.nets.densenet import _Transition
 from .pool3d import DeterministicPool3d
 
 
-def build_model(model_cfg, num_classes, deterministic_algorithms):
+def build_model(model_cfg, deterministic_algorithms):
     in_channels = 1
     model_name = model_cfg.name.lower()
+    num_classes = model_cfg.num_classes
     if model_name == 'densenet121':
         densenet = DenseNet121(
             spatial_dims=3,
@@ -34,4 +35,4 @@ def build_model(model_cfg, num_classes, deterministic_algorithms):
             )
         return resnet
     else:
-        raise ValueError(f"Model {model_cfg.name} not supported")
+        raise ValueError(f"Model {model_name} not supported")

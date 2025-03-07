@@ -82,11 +82,11 @@ class DefaultTrainer:
 
     @classmethod
     def build_model(cls, cfg):
-        return build_model(cfg.model, cfg.dataset.num_classes, cfg.deterministic_algorithms)
+        return build_model(cfg.model, cfg.deterministic_algorithms)
 
     @classmethod
     def build_loss(cls, cfg):
-        return build_loss(cfg.train.loss, cfg.model.deep_supervision)
+        return build_loss(cfg.train.loss)
 
     @classmethod
     def build_optimizer(cls, cfg, model):

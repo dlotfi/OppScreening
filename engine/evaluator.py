@@ -57,11 +57,11 @@ class DefaultEvaluator:
 
     @classmethod
     def build_model(cls, cfg):
-        return build_model(cfg.model, cfg.dataset.num_classes, cfg.deterministic_algorithms)
+        return build_model(cfg.model, cfg.deterministic_algorithms)
 
     @classmethod
     def build_loss(cls, cfg):
-        return build_loss(cfg.loss, cfg.model.deep_supervision)
+        return build_loss(cfg.loss)
 
     @classmethod
     def build_metrics(cls, cfg) -> List[MetricBase]:
