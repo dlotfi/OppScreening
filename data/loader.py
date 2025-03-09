@@ -74,8 +74,8 @@ class TrainPartitionedDataLoader(PartitionedDataLoader):
                 image_key='image',
                 mask_key='label',
                 patch_size=cfg.train.patch_size,
-                pos_ratio=cfg.train.pos_ratio,
                 patch_per_sample=cfg.train.patch_per_sample,
+                patch_fg_num=cfg.train.patch_fg_num,
             ),
             SafeSaveImaged(
                 keys=self.keys,

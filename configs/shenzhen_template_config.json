@@ -38,8 +38,8 @@
         "cache_rate": 1.0,
         "patch_size": [96, 96, 96],
         "patch_fg_threshold": 0.05,
-        "patch_per_sample": 8,  // The final batch feeding to the model will have (batch_size_per_gpu * patch_per_sample) samples
-        "pos_ratio": 0.5
+        "patch_per_sample": 8,  // The final batch will have (batch_size_per_gpu * patch_per_sample) samples
+        "patch_fg_num": 6  // The number of foreground patches tried to be sampled from each volume
     },
     "eval": {
         "binary_category": false,  // If true, the data will be treated as a binary classification problem during evaluation

@@ -93,8 +93,8 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
                 keys=keys,
                 image_key='image',
                 patch_size=cfg.train.patch_size,
-                pos_ratio=cfg.train.pos_ratio,
                 patch_per_sample=cfg.train.patch_per_sample,
+                patch_fg_num=cfg.train.patch_fg_num,
                 fg_indices_key='mask_fg_indices',
                 bg_indices_key='mask_bg_indices'
             ),
@@ -213,8 +213,8 @@ if __name__ == "__main__":
             "cache_rate": 0.0,
             "patch_size": (48, 48, 48),
             "patch_per_sample": 4,
+            "patch_fg_num": 3,
             "patch_fg_threshold": 0.01,
-            "pos_ratio": 0.75,
         },
         "eval": {
             "num_workers": 0,

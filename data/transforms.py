@@ -106,24 +106,24 @@ class RandomPatchd(mt.RandCropByPosNegLabeld):
     def __init__(self,
                  keys: KeysCollection,
                  patch_size: Sequence[int] | int,
+                 patch_per_sample: int,
+                 patch_fg_num: int,
                  image_key: str = None,
                  mask_key: str = None,
                  fg_indices_key: str = None,
-                 bg_indices_key: str = None,
-                 pos_ratio: float = 0.5,
-                 patch_per_sample: int = 1):
+                 bg_indices_key: str = None):
         if mask_key is None:
             assert fg_indices_key is not None and bg_indices_key is not None, \
                 "fg_indices_key and bg_indices_key must be provided when mask_key is None"
-        assert 0 <= pos_ratio <= 1, "pos_ratio must be in [0, 1]"
+        assert 0 <= patch_fg_num <= patch_per_sample, "patch_fg_num must be in [0, patch_per_sample]"
         super().__init__(
             keys=keys,
             label_key=mask_key,
             spatial_size=patch_size,
             fg_indices_key=fg_indices_key,
             bg_indices_key=bg_indices_key,
-            pos=pos_ratio,
-            neg=1 - pos_ratio,
+            pos=patch_fg_num,
+            neg=patch_per_sample - patch_fg_num,
             num_samples=patch_per_sample,
             allow_smaller=False,
             image_key=image_key
