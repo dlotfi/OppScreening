@@ -40,6 +40,9 @@
         "pos_ratio": 0.75
     },
     "eval": {
+        "patch_aggregator": {
+            "name": "avg"
+        },
         "num_workers": 8,
         "cache_rate": 1.0,
         "sw_patch_size": [48, 48, 48],

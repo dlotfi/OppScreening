@@ -6,12 +6,14 @@ import torch.nn.functional as F
 
 from data import ShenzhenTrainDataLoader, ShenzhenEvalDataLoader
 from engine import DefaultEvaluator, DefaultTrainer, default_argument_parser, launch, AUROCMetric, ConfMatMetric
+from patch_aggregator import ShenzhenPatchAggregator
 from utils import load_config, sliding_patch_inference, setup_logger
 
 
 class Evaluator(DefaultEvaluator):
     def __init__(self, cfg, debug, **kwargs):
         super().__init__(cfg, debug, **kwargs)
+        self.patch_aggregator = ShenzhenPatchAggregator(cfg.eval.patch_aggregator)
 
     @classmethod
     def build_eval_loader(cls, cfg, logger, debug):
@@ -45,15 +47,6 @@ class Evaluator(DefaultEvaluator):
         # where B' = sliding window batch size, C = number of input channels, and H', W', D' = patch dimensions
         logits = self.model(inputs)
         return logits  # Shape: (B', N)
-
-    def _infer_volume_probs(self, patch_probs):
-        # Assuming patch_probs are of shape: (B, P_b, N)
-        # where B = batch size, P_b = P/B is the number of patches per sample, and N = number of classes
-        # Infer volume predictions based on the average prediction probabilities of
-        # all patches of each sample in the batch
-        avg_probs = torch.mean(patch_probs, dim=1)  # Shape: (B, N)
-        normalized = avg_probs / torch.sum(avg_probs, dim=1, keepdim=True)
-        return normalized
 
     @torch.no_grad()
     def evaluate_batch(self, batch_data):
@@ -102,7 +95,7 @@ class Evaluator(DefaultEvaluator):
             patch_preds = F.one_hot(patch_preds, num_classes=num_classes)  # Shape: (P, N)
             patch_labels = F.one_hot(patch_labels, num_classes=num_classes)  # Shape: (P, N)
 
-            volume_probs = self._infer_volume_probs(
+            volume_probs = self.patch_aggregator.get_volume_probs(
                 patch_probs.view(batch_size, -1, num_classes))  # Shape: (B, N)
             volume_preds = torch.argmax(volume_probs, dim=1)  # Shape: (B)
             volume_preds = F.one_hot(volume_preds, num_classes=num_classes)  # Shape: (B, N)
@@ -153,10 +146,12 @@ class Trainer(DefaultTrainer):
         category_names = cfg.dataset.categories if not cfg.eval.binary_category else \
             ["Normal", "Abnormal"]
         return [
+            AUROCMetric(name="Patch_AUROC", category_names=category_names),
+            ConfMatMetric(name="Patch_ConfMat", category_names=category_names,
+                          metric_name=["accuracy", "f1_score"]),
             AUROCMetric(name="AUROC", category_names=category_names),
             ConfMatMetric(name="ConfMat", category_names=category_names,
                           metric_name=["accuracy", "f1_score"]),
-            AUROCMetric(name="Patch_AUROC", category_names=category_names),
         ]
 
 

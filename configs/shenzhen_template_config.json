@@ -43,6 +43,9 @@
     },
     "eval": {
         "binary_category": false,  // If true, the data will be treated as a binary classification problem during evaluation
+        "patch_aggregator": {
+            "name": "avg"  // "avg", "max", "top-k" (k: int), "majority" (lesion_threshold: float)
+        },
         "batch_size": null,  // If null, batch_size will be the same as world_size (if the size of samples are different, batch_size should be always set to wolrd_size)
         "num_workers": 8,
         "cache_rate": 1.0,
