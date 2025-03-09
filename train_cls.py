@@ -7,7 +7,11 @@ import torch.nn.functional as F
 from data import ShenzhenTrainDataLoader, ShenzhenEvalDataLoader
 from engine import DefaultEvaluator, DefaultTrainer, default_argument_parser, launch, AUROCMetric, ConfMatMetric
 from patch_aggregator import ShenzhenPatchAggregator
-from utils import load_config, sliding_patch_inference, setup_logger
+from utils import load_config, sliding_patch_inference, setup_logger, average_stats
+
+
+def _get_category_names(categories, binary_category):
+    return ["Normal", "Abnormal"] if binary_category else categories
 
 
 class Evaluator(DefaultEvaluator):
@@ -21,8 +25,7 @@ class Evaluator(DefaultEvaluator):
 
     @classmethod
     def build_metrics(cls, cfg):
-        category_names = cfg.dataset.categories if not cfg.eval.binary_category else \
-            ["Normal", "Abnormal"]
+        category_names = _get_category_names(cfg.dataset.categories, cfg.eval.binary_category)
         return [
             AUROCMetric(name="AUROC", category_names=category_names),
             ConfMatMetric(name="ConfMat", category_names=category_names,
@@ -143,8 +146,7 @@ class Trainer(DefaultTrainer):
 
     @classmethod
     def build_metrics(cls, cfg):
-        category_names = cfg.dataset.categories if not cfg.eval.binary_category else \
-            ["Normal", "Abnormal"]
+        category_names = _get_category_names(cfg.dataset.categories, cfg.eval.binary_category)
         return [
             AUROCMetric(name="Patch_AUROC", category_names=category_names),
             ConfMatMetric(name="Patch_ConfMat", category_names=category_names,
@@ -153,6 +155,27 @@ class Trainer(DefaultTrainer):
             ConfMatMetric(name="ConfMat", category_names=category_names,
                           metric_name=["accuracy", "f1_score"]),
         ]
+
+    def get_train_batch_stats(self, batch_data):
+        batch_stats = super().get_train_batch_stats(batch_data)
+        labels = batch_data['label']
+        label_counts = torch.bincount(labels, minlength=self.cfg.model.num_classes)
+        category_names = _get_category_names(
+            self.cfg.dataset.categories, self.cfg.train.binary_category)
+        label_stats = {}
+        for i, count in enumerate(label_counts):
+            label_stats[category_names[i]] = count.item()
+        batch_stats['label_stats'] = label_stats
+        return batch_stats
+
+    @classmethod
+    def format_stats_for_log(cls, stats_list):
+        stats_str = super().format_stats_for_log(stats_list)
+        stats = average_stats(stats_list)
+        label_stats = stats['label_stats']
+        label_stats_str = ", ".join(f"{k}: {v:.1f}" for k, v in label_stats.items())
+        stats_str += f" Label-Stats: ({label_stats_str})"
+        return stats_str
 
 
 def main(args):

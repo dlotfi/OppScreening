@@ -19,7 +19,7 @@ class CheckpointSaver:
         os.makedirs(self.checkpoint_dir, exist_ok=True)
         checkpoint_path = os.path.join(self.checkpoint_dir, f"checkpoint_{tag}.pth")
         state = {
-            'config': self.cfg.__dict__,
+            'config': self.cfg.to_dict(),
             'state_dict': model.module.state_dict() if hasattr(model, 'module') else model.state_dict(),
             'epoch': epoch,
             'optimizer': optimizer.state_dict(),

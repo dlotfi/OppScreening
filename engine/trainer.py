@@ -7,7 +7,7 @@ import torch
 
 from data import TrainPartitionedDataLoader, EvalPartitionedDataLoader
 from models import build_model, create_ddp_model
-from utils import get_torch_device, setup_logger, set_deterministic, AverageMeter, TensorboardWriter
+from utils import get_torch_device, setup_logger, set_deterministic, average_stats, TensorboardWriter
 from .checkpoint import CheckpointSaver
 from .evaluator import DefaultEvaluator
 from .losses import build_loss
@@ -134,6 +134,29 @@ class DefaultTrainer:
             self.checkpoint_saver.load(
                 ckpt_path or self.cfg.model.weights_path, self.model, just_model_state=True)
 
+    def get_train_batch_stats(self, batch_data):
+        lr = self.optimizer.param_groups[0]['lr']
+        return {
+            "learning_rate": lr,
+        }
+
+    @classmethod
+    def format_stats_for_log(cls, stats_list):
+        stats = average_stats(stats_list)
+        return \
+            f"Data-Time: {stats['data_time']:.3f} " + \
+            f"Batch-Time: {stats['batch_time']:.3f} " + \
+            f"Loss: {stats['loss']:.5f} " + \
+            f"Learning-Rate: {stats['learning_rate']:.6f}"
+
+    @classmethod
+    def get_stats_to_write(cls, stats_list):
+        stats = average_stats(stats_list)
+        return [
+            ("loss", stats['loss']),
+            ("learning_rate", stats['learning_rate'])
+        ]
+
     def train_batch(self, batch_data):
         self.model.train()
 
@@ -147,15 +170,14 @@ class DefaultTrainer:
         self.scaler.scale(loss).backward()
         self.scaler.step(self.optimizer)
         self.scaler.update()
-        lr = self.optimizer.param_groups[0]['lr']
-        return loss.item(), lr, time.time() - start
+        stats = self.get_train_batch_stats(batch_data)
+        stats['batch_time'] = time.time() - start
+        return loss.item(), stats
 
     def train(self):
         self.logger.info(f"Start Training ...")
         # ---------------- training loop -----------------
-        data_time = AverageMeter()
-        batch_time = AverageMeter()
-        loss_meter = AverageMeter()
+        stats_list = []
         log_per_epoch = self.cfg.train.log_freq is None
         log_freq = self.cfg.train.log_freq if not log_per_epoch else len(self.train_loader)
         for epoch in range(self.start_epoch, self.cfg.train.max_epochs + 1):
@@ -163,26 +185,25 @@ class DefaultTrainer:
             start_data = time.time()
             for step, batch_data in enumerate(self.train_loader, start=1):
                 num_samples = batch_data['image'].size(0)
-                data_time.update(time.time() - start_data, num_samples)
-                loss, lr, train_batch_time = self.train_batch(batch_data)
-                loss_meter.update(loss, num_samples)
-                batch_time.update(train_batch_time, num_samples)
+                data_time = time.time() - start_data
+                loss, train_batch_stats = self.train_batch(batch_data)
+                stats_list.append(({
+                    "data_time": data_time,
+                    "loss": loss,
+                    **train_batch_stats
+                }, num_samples))
                 # ------------- logging train status ------------
                 if step % log_freq == 0:
+                    stats_str = self.format_stats_for_log(stats_list)
                     self.logger.info(
                         f"Train [{epoch}/{self.cfg.train.max_epochs}] " +
-                        (f"Step [{step}/{len(self.train_loader)}]\t" if not log_per_epoch else "") +
-                        f"Data-Time {data_time.avg:.3f} " +
-                        f"Batch-Time {batch_time.avg:.3f} " +
-                        f"Loss {loss_meter.avg:.5f} " +
-                        f"Learning-Rate {lr:.6f}"
+                        (f"Step [{step}/{len(self.train_loader)}] " if not log_per_epoch else "") +
+                        stats_str
                     )
                     current_step = ((epoch - 1) * len(self.train_loader) + step) if not log_per_epoch else epoch
-                    self.writer.add_scalar("train/loss", loss_meter.avg, current_step)
-                    self.writer.add_scalar("train/learning_rate", lr, current_step)
-                    batch_time.reset()
-                    data_time.reset()
-                    loss_meter.reset()
+                    for k, v in self.get_stats_to_write(stats_list):
+                        self.writer.add_scalar(f"train/{k}", v, current_step)
+                    stats_list = []
                 start_data = time.time()
             self.lr_scheduler.step()
             # -------------- validating model ---------------
@@ -190,7 +211,7 @@ class DefaultTrainer:
             # --------- logging validation result ----------
             metrics_str = "\n".join(m.format_for_log(metrics_data[m.name]) for m in self.metrics)
             self.logger.info(
-                f"Validation [{epoch}/{self.cfg.train.max_epochs}]\t" +
+                f"Validation [{epoch}/{self.cfg.train.max_epochs}] " +
                 f"Validation-Time {val_total_time:.3f}\n" +
                 metrics_str
             )

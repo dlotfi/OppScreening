@@ -1,6 +1,6 @@
 import os
 from datetime import datetime
-from typing import Tuple, Callable
+from typing import Tuple, Callable, Sequence, Dict
 
 import torch
 from monai.data import dense_patch_slices
@@ -9,22 +9,41 @@ from monai.utils import set_determinism
 from .comm import get_rank
 
 
-class AverageMeter(object):
-    """Computes and stores the average and current value"""
-    def __init__(self):
-        self.reset()
+def average_stats(stats_list: Sequence[Tuple[Dict, int]]) -> Dict:
+    """
+    Average the statistics in the list.
+    args:
+        stats_list: list of (stats, count) pairs.
+    """
+    def _recursive_update(avg_stats, stats, count):
+        for key, value in stats.items():
+            if isinstance(value, dict):
+                if key not in avg_stats:
+                    avg_stats[key] = {}
+                _recursive_update(avg_stats[key], value, count)
+            elif isinstance(value, (int, float)):
+                if key not in avg_stats:
+                    avg_stats[key] = 0
+                avg_stats[key] += value * count
+            else:
+                raise ValueError(f"Unsupported value type for key '{key}': {type(value)}")
 
-    def reset(self):
-        self.val = 0
-        self.avg = 0
-        self.sum = 0
-        self.count = 0
+    def _recursive_divide(avg_stats, total_count):
+        for key, value in avg_stats.items():
+            if isinstance(value, dict):
+                _recursive_divide(value, total_count)
+            else:
+                avg_stats[key] /= total_count
 
-    def update(self, val, n=1):
-        self.val = val
-        self.sum += val * n
-        self.count += n
-        self.avg = self.sum / self.count
+    total_count = sum(count for _, count in stats_list)
+    avg_stats = {}
+
+    for stats, count in stats_list:
+        _recursive_update(avg_stats, stats, count)
+
+    _recursive_divide(avg_stats, total_count)
+
+    return avg_stats
 
 
 def set_deterministic(seed, deterministic_algorithms, logger=None):
