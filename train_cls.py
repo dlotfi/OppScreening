@@ -148,12 +148,12 @@ class Trainer(DefaultTrainer):
     def build_metrics(cls, cfg):
         category_names = _get_category_names(cfg.dataset.categories, cfg.eval.binary_category)
         return [
-            AUROCMetric(name="Patch_AUROC", category_names=category_names),
             ConfMatMetric(name="Patch_ConfMat", category_names=category_names,
-                          metric_name=["accuracy", "f1_score"]),
-            AUROCMetric(name="AUROC", category_names=category_names),
+                          metric_name=["f1_score", "accuracy"]),
+            AUROCMetric(name="Patch_AUROC", category_names=category_names),
             ConfMatMetric(name="ConfMat", category_names=category_names,
-                          metric_name=["accuracy", "f1_score"]),
+                          metric_name=["f1_score", "accuracy"]),
+            AUROCMetric(name="AUROC", category_names=category_names),
         ]
 
     def get_train_batch_stats(self, batch_data):
