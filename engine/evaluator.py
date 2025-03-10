@@ -35,7 +35,7 @@ class DefaultEvaluator:
             self.model = self.build_model(self.cfg).to(self.device)
             self.model = create_ddp_model(self.model)
             checkpoint_saver = self.build_checkpoint_saver(self.cfg, self.logger)
-            ckpt_path = kwargs.get("ckpt_path", None) or self.model.weights_path
+            ckpt_path = kwargs.get("ckpt_path", None) or self.cfg.model.weights_path
             if ckpt_path:
                 checkpoint_saver.load(ckpt_path, self.model, just_model_state=True)
             else:

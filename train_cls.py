@@ -6,7 +6,7 @@ import torch.nn.functional as F
 
 from data import ShenzhenTrainDataLoader, ShenzhenEvalDataLoader
 from engine import DefaultEvaluator, DefaultTrainer, default_argument_parser, launch, AUROCMetric, ConfMatMetric
-from patch_aggregator import ShenzhenPatchAggregator
+from patch_aggregator import PatchAggregator
 from utils import load_config, sliding_patch_inference, setup_logger, average_stats
 
 
@@ -17,7 +17,7 @@ def _get_category_names(categories, binary_category):
 class Evaluator(DefaultEvaluator):
     def __init__(self, cfg, debug, **kwargs):
         super().__init__(cfg, debug, **kwargs)
-        self.patch_aggregator = ShenzhenPatchAggregator(cfg.eval.patch_aggregator)
+        self.patch_aggregator = PatchAggregator(cfg.eval.patch_aggregator)
 
     @classmethod
     def build_eval_loader(cls, cfg, logger, debug):
@@ -36,20 +36,21 @@ class Evaluator(DefaultEvaluator):
         ]
 
     def _get_patch_label(self, inputs, labels):
-        # Assuming inputs are binary masks of shape: (B', 1, H', W', D')
-        # where B' = sliding window batch size, and H', W', D' = patch dimensions
+        # Assuming inputs are binary masks of shape: (B*b, 1, h, w, d) and labels are binary labels of shape: (B)
+        # where b = sliding window batch size, and h, w, d = patch dimensions
         input_volume = inputs[0].numel()
         all_except_batch = tuple(range(1, inputs.dim()))
         p_labels = torch.ge(
             torch.sum(inputs, dim=all_except_batch) / input_volume, self.cfg.eval.sw_patch_fg_threshold)
-        p_labels = p_labels.to(self.device)
-        return p_labels * labels  # Shape: (B')
+        p_labels = p_labels.to(self.device)  # Shape: (B*b)
+        p_labels = p_labels.view(labels.size(0), -1) * labels  # Shape: (B, b)
+        return p_labels.view(-1)  # Shape: (B*b)
 
     def _predict_patch(self, inputs):
-        # Assuming inputs are volume patches of shape: (B', C, H', W', D')
-        # where B' = sliding window batch size, C = number of input channels, and H', W', D' = patch dimensions
+        # Assuming inputs are volume patches of shape: (B*b, C, h, w, d)
+        # where b = sliding window batch size, C = number of input channels, and h, w, d = patch dimensions
         logits = self.model(inputs)
-        return logits  # Shape: (B', N)
+        return logits  # Shape: (B*b, N)
 
     @torch.no_grad()
     def evaluate_batch(self, batch_data):
@@ -71,7 +72,7 @@ class Evaluator(DefaultEvaluator):
                 sw_batch_size=self.cfg.eval.sw_batch_size,
                 predictor=partial(self._get_patch_label, labels=labels),
                 overlap=self.cfg.eval.sw_overlap
-            ).squeeze(1)  # Shape: (P), where P = total number of patches
+            ).squeeze(-1)  # Shape: (B, H_p, W_p, D_p), where H_p, W_p, D_p = number of patches in each dimension
             # Perform sliding window inference to find model prediction for each patch
             patch_logits = sliding_patch_inference(
                 inputs=images,
@@ -79,27 +80,25 @@ class Evaluator(DefaultEvaluator):
                 sw_batch_size=self.cfg.eval.sw_batch_size,
                 predictor=self._predict_patch,
                 overlap=self.cfg.eval.sw_overlap
-            ).squeeze(1)  # Shape: (P, N), where P = total number of patches and N = number of classes
+            )  # Shape: (B, H_p, W_p, D_p, N), where N = number of classes
 
             # Convert logits to probabilities using softmax
-            patch_probs = F.softmax(patch_logits, dim=1)  # Shape: (P, N)
+            patch_probs = F.softmax(patch_logits, dim=-1)  # Shape: (B, H_p, W_p, D_p, N)
             if self.cfg.eval.binary_category and patch_probs.size(1) > 2:
                 # Keep normal probability (index 0) and sum all abnormal probabilities (index 1+)
-                abnormal_probs = torch.sum(patch_probs[:, 1:], dim=1, keepdim=True)  # Sum abnormal classes
-                normal_probs = patch_probs[:, 0:1]  # Keep normal class probability
+                abnormal_probs = torch.sum(patch_probs[..., 1:], dim=-1, keepdim=True)  # Sum abnormal classes
+                normal_probs = patch_probs[..., 0:1]  # Keep normal class probability
                 # Combine into binary probabilities [normal, abnormal]
-                patch_probs = torch.cat([normal_probs, abnormal_probs], dim=1)   # Shape: (P, 2)
+                patch_probs = torch.cat([normal_probs, abnormal_probs], dim=-1)  # Shape: (B, H_p, W_p, D_p, 2)
 
-            num_classes = patch_probs.size(1)
-            batch_size = labels.size(0)
+            num_classes = patch_probs.size(-1)
 
             # Get patch class predictions and patch_labels in one-hot format
-            patch_preds = torch.argmax(patch_probs, dim=1)  # Shape: (P)
-            patch_preds = F.one_hot(patch_preds, num_classes=num_classes)  # Shape: (P, N)
-            patch_labels = F.one_hot(patch_labels, num_classes=num_classes)  # Shape: (P, N)
+            patch_preds = torch.argmax(patch_probs, dim=-1)  # Shape: (B, H_p, W_p, D_p)
+            patch_preds = F.one_hot(patch_preds, num_classes=num_classes)  # Shape: (B, H_p, W_p, D_p, N)
+            patch_labels = F.one_hot(patch_labels, num_classes=num_classes)  # Shape: (B, H_p, W_p, D_p, N)
 
-            volume_probs = self.patch_aggregator.get_volume_probs(
-                patch_probs.view(batch_size, -1, num_classes))  # Shape: (B, N)
+            volume_probs = self.patch_aggregator.get_volume_probs(patch_probs)  # Shape: (B, N)
             volume_preds = torch.argmax(volume_probs, dim=1)  # Shape: (B)
             volume_preds = F.one_hot(volume_preds, num_classes=num_classes)  # Shape: (B, N)
             labels = F.one_hot(labels, num_classes=num_classes)  # Shape: (B, N)
@@ -108,9 +107,9 @@ class Evaluator(DefaultEvaluator):
                 if metric.name.startswith("Patch"):
                     # Compute patch-level metrics
                     if metric.require_binarized_pred:
-                        metric.accumulate(patch_preds, patch_labels)
+                        metric.accumulate(patch_preds.view(-1, num_classes), patch_labels.view(-1, num_classes))
                     else:
-                        metric.accumulate(patch_probs, patch_labels)
+                        metric.accumulate(patch_probs.view(-1, num_classes), patch_labels.view(-1, num_classes))
                 else:
                     # Compute volume-level metrics
                     if metric.require_binarized_pred:

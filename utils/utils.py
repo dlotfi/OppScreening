@@ -92,26 +92,54 @@ def sliding_patch_inference(
       and returning a result for that patch.
 
     Returns:
-    torch.Tensor: A stacked tensor of shape (num_patches, ...) containing
-    the outputs from each overlapping patch.
+    torch.Tensor: A tensor of shape (B, H_p, W_p, D_p, N) containing the outputs
+    from each overlapping patch.
     """
-    # Convert overlap fraction to number of overlapping pixels
-    overlap_pixels = [int(o * r) for o, r in zip([overlap]*3, roi_size)]
+    # Convert overlap fraction to number of overlapping voxels
+    overlap_pixels = [int(o * r) for o, r in zip([overlap] * 3, roi_size)]
 
-    # Generate overlapping patch slices
+    # Slices along the spatial dimensions only
     patch_slices = dense_patch_slices(inputs.shape[2:], roi_size, overlap_pixels)
-    patch_outputs = []
+    total_spatial_patches = len(patch_slices)
 
-    # Extract each patch and apply the predictor in mini-batches
-    for i in range(0, len(patch_slices), sw_batch_size):
-        batch_slices = patch_slices[i : i + sw_batch_size]
-        batch_patches = [inputs[..., s[0], s[1], s[2]] for s in batch_slices]
-        batch_patches = torch.cat(batch_patches, dim=0)  # shape: (B, C, h, w, d)
-        batch_out = predictor(batch_patches)
-        patch_outputs.extend(torch.split(batch_out, 1, dim=0))
+    # Infer the number of patches in each dimension by grouping slices
+    # (If each dimension has the same count of slices, group them appropriately)
+    # For a simple approach, we gather all slices and factor total_patches into H_p, W_p, D_p.
+    # This example looks for a perfect cuboid factorization:
+    # If no perfect factor is found, additional logic is needed to match your slicing strategy.
+    B = inputs.shape[0]
 
-    # Stack all patch outputs into a single tensor
-    return torch.stack(patch_outputs, dim=0)
+    # Example function to count how many distinct slices along each axis:
+    def count_dim_slices(slices, axis):
+        return len({(sl[axis].start, sl[axis].stop) for sl in slices})
+
+    h_patches = count_dim_slices(patch_slices, 0)  # H_p
+    w_patches = count_dim_slices(patch_slices, 1)  # W_p
+    d_patches = count_dim_slices(patch_slices, 2)  # D_p
+    assert h_patches * w_patches * d_patches == total_spatial_patches, \
+        "Could not match the slice arrangement to H, W, D factors."
+
+    outputs_list = []
+    for i in range(0, total_spatial_patches, sw_batch_size):
+        batch_slices = patch_slices[i: i + sw_batch_size]
+        # Collect each patch from the batch dimension independently
+        batch_patch_list = []
+        for slice_idx in batch_slices:
+            # Slicing: (B, C, h, w, d)
+            batch_patch_list.append(inputs[..., slice_idx[0], slice_idx[1], slice_idx[2]])
+        batch_patches = torch.cat(batch_patch_list, dim=0)  # (B*b, C, ..., ...), where b = sw_batch_size
+        batch_out = predictor(batch_patches)  # (B*b, N)
+        outputs_list.append(batch_out)
+
+    # Concatenate all patch results (B*P, N), where P = total_spatial_patches
+    patch_outputs = torch.cat(outputs_list, dim=0)
+
+    # Reshape to (B, P, N)
+    patch_outputs = patch_outputs.view(B, total_spatial_patches, -1)
+
+    # Finally reshape to (B, H_p, W_p, D_p, N)
+    patch_outputs = patch_outputs.view(B, h_patches, w_patches, d_patches, -1)
+    return patch_outputs
 
 
 class TraceObjectsOnly:
