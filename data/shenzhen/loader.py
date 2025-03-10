@@ -141,7 +141,7 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
 
 
 class ShenzhenEvalDataLoader(PartitionedDataLoader):
-    def __init__(self, cfg, logger, debug=False, test_eval=False):
+    def __init__(self, cfg, logger, debug=False, split="TEST"):
         self.data_dir = cfg.dataset.data_dir
         self.metadata_path = cfg.dataset.metadata_path
         self.binary_category = cfg.eval.binary_category
@@ -176,7 +176,7 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
         data_list = _read_data_list(
             data_dir=self.data_dir,
             metadata_path=self.metadata_path,
-            split=["VAL", "TEST"][test_eval],
+            split=split,
             all_categories_names=cfg.dataset.categories,
             binary_category=self.binary_category
         )

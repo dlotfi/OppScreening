@@ -21,7 +21,7 @@ class Evaluator(DefaultEvaluator):
 
     @classmethod
     def build_eval_loader(cls, cfg, logger, debug):
-        return ShenzhenEvalDataLoader(cfg, logger, debug, test_eval=True)
+        return ShenzhenEvalDataLoader(cfg, logger, debug, split="TEST")
 
     @classmethod
     def build_metrics(cls, cfg):
@@ -136,7 +136,7 @@ class Trainer(DefaultTrainer):
 
     @classmethod
     def build_eval_loader(cls, cfg, logger, debug):
-        return ShenzhenEvalDataLoader(cfg, logger, debug)
+        return ShenzhenEvalDataLoader(cfg, logger, debug, split=cfg.eval.split)
 
     @classmethod
     def build_evaluator(cls, cfg, debug, logger, seed, device, model, metrics):
@@ -148,12 +148,12 @@ class Trainer(DefaultTrainer):
     def build_metrics(cls, cfg):
         category_names = _get_category_names(cfg.dataset.categories, cfg.eval.binary_category)
         return [
-            ConfMatMetric(name="Patch_ConfMat", category_names=category_names,
-                          metric_name=["f1_score", "accuracy"]),
-            AUROCMetric(name="Patch_AUROC", category_names=category_names),
-            ConfMatMetric(name="ConfMat", category_names=category_names,
-                          metric_name=["f1_score", "accuracy"]),
             AUROCMetric(name="AUROC", category_names=category_names),
+            ConfMatMetric(name="ConfMat", category_names=category_names,
+                          metric_name=["accuracy", "f1_score", "precision", "recall"]),
+            AUROCMetric(name="Patch_AUROC", category_names=category_names),
+            ConfMatMetric(name="Patch_ConfMat", category_names=category_names,
+                          metric_name=["accuracy", "f1_score", "precision", "recall"]),
         ]
 
     def get_train_batch_stats(self, batch_data):
