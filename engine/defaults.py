@@ -76,9 +76,7 @@ Run on multiple machines:
     parser.add_argument(
         "opts",
         help="""
-Modify config options at the end of the command. For Yacs configs, use
-space-separated "PATH.KEY VALUE" pairs.
-For python-based LazyConfig, use "path.key=value".
+Modify config options at the end of the command. Use "path.to.the.key=value".
         """.strip(),
         default=None,
         nargs=argparse.REMAINDER,

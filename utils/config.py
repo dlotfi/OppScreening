@@ -34,9 +34,28 @@ class DefaultEasyDict(EasyDict):
         return result
 
 
-def load_config(config_file):
+def _override_nested_config(config, opts):
+    for opt in opts:
+        if '=' in opt:
+            path_str, value_str = opt.split('=', 1)
+            keys = path_str.split('.')
+            d = config
+            for k in keys[:-1]:
+                if k not in d or not isinstance(d[k], dict):
+                    d[k] = {}
+                d = d[k]
+            try:
+                d[keys[-1]] = json.loads(value_str)
+            except json.JSONDecodeError:
+                d[keys[-1]] = value_str
+    return config
+
+
+def load_config(config_file, opts):
     with open(config_file, 'r') as f:
         config = json.load(f)
+    if opts:
+        config = _override_nested_config(config, opts)
     cfg = DefaultEasyDict(config, default=None)
     if cfg.run_dir is None:
         config_name = os.path.splitext(os.path.basename(config_file))[0]

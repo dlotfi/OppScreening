@@ -60,7 +60,7 @@ class Trainer(DefaultTrainer):
 
 
 def main(args):
-    cfg = load_config(args.config_file)
+    cfg = load_config(args.config_file, args.opts)
 
     if args.eval_only:
         evaluator = Evaluator(cfg, args.debug, ckpt_path=args.ckpt_path)
