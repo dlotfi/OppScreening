@@ -1,2 +1,2 @@
 from .loader import PartitionedDataLoader, EvalPartitionedDataLoader, TrainPartitionedDataLoader
-from .shenzhen.loader import ShenzhenEvalDataLoader, ShenzhenTrainDataLoader
+from .shenzhen.loader import ShenzhenEvalDataLoader, ShenzhenTrainDataLoader, get_shenzhen_categories

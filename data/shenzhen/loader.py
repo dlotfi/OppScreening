@@ -51,13 +51,16 @@ def _add_zero_mask_like_image(data, missing_keys):
         data[key] = MetaTensor(torch.zeros_like(image), affine=image.affine, meta=meta)
 
 
+def get_shenzhen_categories(categories, binary_category):
+    return ["Normal", "Abnormal"] if binary_category else categories
+
+
 class ShenzhenTrainDataLoader(PartitionedDataLoader):
     def __init__(self, cfg, logger, seed, debug=False):
         self.data_dir = cfg.dataset.data_dir
         self.metadata_path = cfg.dataset.metadata_path
         self.binary_category = cfg.train.binary_category
-        self.category_names = cfg.dataset.category_names \
-            if not self.binary_category else ["Normal", "Abnormal"]
+        self.category_names = get_shenzhen_categories(cfg.dataset.categories, self.binary_category)
         keys = ['image', 'mask'] + (['roi_a', 'roi_p', 'roi_d'] if debug else [])
         interpolation_mode = ['bilinear', 'nearest'] + (['nearest'] * 3 if debug else [])
         transforms = [
@@ -145,8 +148,7 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
         self.data_dir = cfg.dataset.data_dir
         self.metadata_path = cfg.dataset.metadata_path
         self.binary_category = cfg.eval.binary_category
-        self.category_names = cfg.dataset.category_names \
-            if not self.binary_category else ["Normal", "Abnormal"]
+        self.category_names = get_shenzhen_categories(cfg.dataset.categories, self.binary_category)
         transforms = [
             DefaultInitTransformsd(
                 keys=['image', 'roi_a', 'roi_p', 'roi_d'],
