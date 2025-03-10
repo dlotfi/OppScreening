@@ -1,8 +1,12 @@
 import logging
+import os
 from functools import partial
 
+import pandas as pd
 import torch
 import torch.nn.functional as F
+from monai.transforms import SaveImaged, Transform
+from monai.utils import ImageMetaKey
 
 from data import ShenzhenTrainDataLoader, ShenzhenEvalDataLoader
 from engine import DefaultEvaluator, DefaultTrainer, default_argument_parser, launch, AUROCMetric, ConfMatMetric
@@ -21,7 +25,7 @@ class Evaluator(DefaultEvaluator):
 
     @classmethod
     def build_eval_loader(cls, cfg, logger, debug):
-        return ShenzhenEvalDataLoader(cfg, logger, debug, split="TEST")
+        return ShenzhenEvalDataLoader(cfg, logger, debug, split="TEST", keep_meta=True)
 
     @classmethod
     def build_metrics(cls, cfg):
@@ -51,6 +55,64 @@ class Evaluator(DefaultEvaluator):
         # where b = sliding window batch size, C = number of input channels, and h, w, d = patch dimensions
         logits = self.model(inputs)
         return logits  # Shape: (B*b, N)
+
+    def _save_batch_results(self, batch_data, patch_labels, patch_probs, volume_probs):
+        category_names = _get_category_names(self.cfg.dataset.categories, self.cfg.eval.binary_category)
+
+        def custom_name_formatter(metadict: dict, saver: Transform):
+            subject = metadict[ImageMetaKey.FILENAME_OR_OBJ]
+            key_name = metadict["key"]
+            return {"subject": f"{subject}", "idx": key_name}
+
+        output_dir = os.path.join(self.cfg.run_dir, "results")
+        csv_path = os.path.join(output_dir, 'volume_preds.csv')
+        num_classes = volume_probs.size(-1)
+        assert num_classes == len(category_names), \
+            f"Number of classes ({num_classes}) does not match number of category names ({len(category_names)})"
+
+        # Convert to regular Tensors (no embedded meta).
+        patch_labels = torch.Tensor(patch_labels)
+        patch_probs = torch.Tensor(patch_probs)
+
+        # Dynamically create separate keys for each label and probability channel
+        saver_keys = []
+        for c in range(num_classes):
+            saver_keys.append(f"label_{c}")
+            saver_keys.append(f"prob_{c}")
+
+        saver = SaveImaged(
+            keys=saver_keys,
+            meta_keys=None,
+            meta_key_postfix="meta_dict",
+            output_postfix="",
+            output_dir=output_dir,
+            output_ext=".nii.gz",
+            output_name_formatter=custom_name_formatter,
+            separate_folder=False,
+            print_log=False,
+        )
+
+        batch_size = patch_labels.shape[0]
+        rows = []
+
+        for i in range(batch_size):
+            meta_dict = dict(batch_data['image'][i].meta)
+            sample_dict = {}
+            for c, cat_name in enumerate(category_names):
+                # Create a separate meta for each channel
+                label_meta = {**meta_dict, "key": f"{cat_name}_label"}
+                prob_meta = {**meta_dict, "key": f"{cat_name}_prob"}
+                sample_dict[f"label_{c}"] = patch_labels[i][..., c]
+                sample_dict[f"label_{c}_meta_dict"] = label_meta
+                sample_dict[f"prob_{c}"] = patch_probs[i][..., c]
+                sample_dict[f"prob_{c}_meta_dict"] = prob_meta
+            saver(sample_dict)
+            filename = os.path.basename(meta_dict[ImageMetaKey.FILENAME_OR_OBJ])
+            rows.append([filename] + volume_probs[i].tolist())
+
+        columns = ["File Name"] + category_names
+        pd.DataFrame(rows, columns=columns).to_csv(
+            csv_path, index=False, mode='a', header=not os.path.exists(csv_path))
 
     @torch.no_grad()
     def evaluate_batch(self, batch_data):
@@ -116,6 +178,8 @@ class Evaluator(DefaultEvaluator):
                         metric.accumulate(volume_preds, labels)
                     else:
                         metric.accumulate(volume_probs, labels)
+
+        self._save_batch_results(batch_data, patch_labels, patch_probs, volume_probs)
 
 
 class Trainer(DefaultTrainer):

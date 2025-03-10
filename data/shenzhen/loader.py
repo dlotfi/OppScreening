@@ -141,7 +141,7 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
 
 
 class ShenzhenEvalDataLoader(PartitionedDataLoader):
-    def __init__(self, cfg, logger, debug=False, split="TEST"):
+    def __init__(self, cfg, logger, debug=False, keep_meta=False, split="TEST"):
         self.data_dir = cfg.dataset.data_dir
         self.metadata_path = cfg.dataset.metadata_path
         self.binary_category = cfg.eval.binary_category
@@ -156,7 +156,7 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
                 missing_keys_handler=_add_zero_mask_like_image,
                 resample_labels_to_match_images=True,
                 lazy=True,
-                image_only=not debug,
+                image_only=not (debug or keep_meta),
                 log_stats=logger.name if debug else False
             ),
             MultiLabelToBinaryMaskd(
