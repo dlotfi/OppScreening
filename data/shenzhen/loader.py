@@ -13,12 +13,13 @@ from data.shenzhen.transforms import MultiLabelToBinaryMaskd, RenameItemsd, \
 from data.transforms import DefaultInitTransformsd, DefaultFinalTransformsd, RandomPatchd, SafeSaveImaged
 
 
-def _read_data_list(data_dir: str, metadata_path: str, split: str,
+def _read_data_list(data_dir: str, metadata_path: str, split: str, image_postfix: str,
                     all_categories_names: List[str], binary_category: bool) -> List:
     data_df = pd.read_csv(metadata_path, dtype={"ROIs": "string"})
     data_df["ROIs"] = data_df["ROIs"].apply(lambda x: "" if pd.isna(x) else x)
     ct_dir = os.path.join(data_dir, "CTs")
     roi_dir = os.path.join(data_dir, "ROIs")
+    image_postfix = image_postfix or ""
 
     def category_id(category_name):
         cat_id = all_categories_names.index(category_name)
@@ -31,7 +32,7 @@ def _read_data_list(data_dir: str, metadata_path: str, split: str,
         assert row["ROIs"] or row["Category"] == "Normal", \
             f"ROIs not found for {row['ExaminationNo']}"
         data_item = {
-            "image": f'{ct_dir}/{row["ExaminationNo"]}.nii.gz',
+            "image": f'{ct_dir}/{row["ExaminationNo"]}{image_postfix}.nii.gz',
             "roi_a": f'{roi_dir}/{row["ExaminationNo"]}A.nii.gz' if "A" in row["ROIs"] else None,
             "roi_p": f'{roi_dir}/{row["ExaminationNo"]}P.nii.gz' if "P" in row["ROIs"] else None,
             "roi_d": f'{roi_dir}/{row["ExaminationNo"]}D.nii.gz' if "D" in row["ROIs"] else None,
@@ -130,7 +131,8 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
             metadata_path=self.metadata_path,
             split="TRAIN",
             all_categories_names=cfg.dataset.categories,
-            binary_category=self.binary_category
+            binary_category=self.binary_category,
+            image_postfix=cfg.dataset.image_postfix
         )
         super().__init__(
             cfg.train, 
@@ -180,7 +182,8 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
             metadata_path=self.metadata_path,
             split=split,
             all_categories_names=cfg.dataset.categories,
-            binary_category=self.binary_category
+            binary_category=self.binary_category,
+            image_postfix=cfg.dataset.image_postfix
         )
         super().__init__(
             cfg.eval,
