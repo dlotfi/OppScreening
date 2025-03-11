@@ -14,18 +14,21 @@ from utils import is_main_process
 class TransformsBundle(mt.MapTransform):
     def __init__(self, keys: KeysCollection, log_stats: bool | str = False):
         super().__init__(keys)
-        self.transforms = None
+        self._transforms = None
         self.log_stats = log_stats
 
-    def __call__(self, data, threading=False, lazy=False):
-        if self.transforms is None:
-            self.transforms = [t for t in self.get_transforms() if t is not None]
+    @property
+    def transforms(self):
+        if self._transforms is None:
+            self._transforms = [t for t in self.get_transforms() if t is not None]
+        return self._transforms
+
+    def __call__(self, data, threading=False):
         result = execute_compose(
             data=data,
             transforms=self.transforms,
             threading=threading,
-            log_stats=self.log_stats,
-            lazy=lazy
+            log_stats=self.log_stats
         )
         return result
 
@@ -34,7 +37,28 @@ class TransformsBundle(mt.MapTransform):
         raise NotImplementedError
 
 
-class DefaultInitTransformsd(TransformsBundle, mt.LazyTransform):
+class LazyTransformsBundle(TransformsBundle, mt.LazyTransform):
+    def __init__(self, keys: KeysCollection, log_stats: bool | str = False, lazy: bool | None = False):
+        TransformsBundle.__init__(self, keys, log_stats)
+        mt.LazyTransform.__init__(self, lazy)
+
+    def __call__(self, data, threading=False, lazy: bool | None = None):
+        lazy_ = self.lazy if lazy is None else lazy
+        result = execute_compose(
+            data=data,
+            transforms=self.transforms,
+            threading=threading,
+            log_stats=self.log_stats,
+            lazy=lazy_
+        )
+        return result
+
+    @abstractmethod
+    def get_transforms(self):
+        raise NotImplementedError
+
+
+class DefaultInitTransformsd(LazyTransformsBundle):
     def __init__(
             self,
             keys: KeysCollection,
@@ -47,8 +71,7 @@ class DefaultInitTransformsd(TransformsBundle, mt.LazyTransform):
             lazy: bool = True,
             log_stats: bool | str = False,
     ):
-        TransformsBundle.__init__(self, keys, log_stats)
-        mt.LazyTransform.__init__(self, lazy)
+        super().__init__(keys, log_stats, lazy)
         self.label_keys = ensure_tuple(label_keys)
         self.spacing = spacing
         self.orientation = orientation
@@ -60,7 +83,6 @@ class DefaultInitTransformsd(TransformsBundle, mt.LazyTransform):
             warnings.warn(
                 "resample_labels_to_match_images is set to True, but there are multiple image keys. "
                 "The first image key will be used as the reference for resampling labels.")
-        # self.lazy = lazy
 
     def get_transforms(self):
         interpolation_mode = 'bilinear' if self.resample_labels_to_match_images else \
@@ -76,14 +98,14 @@ class DefaultInitTransformsd(TransformsBundle, mt.LazyTransform):
             mt.EnsureChannelFirstd(keys=self.keys),
             mt.Orientationd(
                 keys=self.image_keys if self.resample_labels_to_match_images else self.keys,
-                axcodes=self.orientation, lazy=self.lazy
+                axcodes=self.orientation
             ) if self.orientation is not None else None,
             mt.Spacingd(
                 keys=self.image_keys if self.resample_labels_to_match_images else self.keys,
-                pixdim=self.spacing, mode=interpolation_mode, lazy=self.lazy
+                pixdim=self.spacing, mode=interpolation_mode
             ) if self.spacing is not None else None,
             mt.ResampleToMatchd(
-                keys=self.label_keys, key_dst=self.image_keys[0], mode='nearest', lazy=self.lazy
+                keys=self.label_keys, key_dst=self.image_keys[0], mode='nearest'
             ) if self.resample_labels_to_match_images else None,
             mt.ScaleIntensityd(keys=self.image_keys),
         ]

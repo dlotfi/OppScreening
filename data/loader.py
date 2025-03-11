@@ -21,7 +21,11 @@ class PartitionedDataLoader(DataLoader):
         if self.cfg.batch_size is None:
             self.cfg.batch_size = get_world_size()
         batch_size = self.cfg.batch_size // get_world_size()
-        compose_transform = mt.Compose(self.transforms, log_stats=logger.name if debug else False)
+        compose_transform = mt.Compose(
+            self.transforms,
+            log_stats=logger.name if debug else False,
+            lazy=None  # to perform lazy execution only on lazy transforms that have their `lazy` property set to True
+        )
         if self.cfg.cache_rate:
             dataset = CacheDataset(
                 data_partition,
