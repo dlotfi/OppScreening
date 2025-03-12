@@ -39,9 +39,8 @@ class Evaluator(DefaultEvaluator):
         # where b = sliding window batch size, and h, w, d = patch dimensions
         input_volume = inputs[0].numel()
         all_except_batch = tuple(range(1, inputs.dim()))
-        p_labels = torch.ge(
-            torch.sum(inputs, dim=all_except_batch) / input_volume, self.cfg.eval.sw_patch_fg_threshold)
-        p_labels = p_labels.to(self.device)  # Shape: (B*b)
+        p_labels = torch.gt(
+            inputs.sum(dim=all_except_batch) / input_volume, self.cfg.eval.sw_patch_fg_threshold)  # Shape: (B*b)
         p_labels = p_labels.view(labels.size(0), -1) * labels  # Shape: (B, b)
         return p_labels.view(-1)  # Shape: (B*b)
 

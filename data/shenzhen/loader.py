@@ -43,6 +43,16 @@ def _read_data_list(data_dir: str, metadata_path: str, split: str, image_postfix
     return data
 
 
+def _log_category_stats(data_list, category_names, logger):
+    category_stats = {category: 0 for category in category_names}
+    for data_item in data_list:
+        category_stats[category_names[data_item["category"]]] += 1
+    logger.info(f"Category Stats (" +
+                ", ".join(f"{category}: {count}" for category, count in category_stats.items()) +
+                ")")
+    return category_stats
+
+
 def _add_zero_mask_like_image(data, missing_keys):
     for key in missing_keys:
         if "roi_" not in key:
@@ -72,7 +82,6 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
                 orientation=cfg.preprocess.orientation,
                 missing_keys_handler=_add_zero_mask_like_image,
                 resample_labels_to_match_images=True,
-                lazy=True,
                 image_only=not debug,
                 log_stats=logger.name if debug else False
             ),
@@ -80,6 +89,8 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
                 keys=['roi_a', 'roi_p', 'roi_d'],
                 name='mask',
                 valid_labels_key='valid_rois',
+                base_meta_key='image',
+                soft_mask=True
             ),
             # Delete unused keys to save memory
             mt.DeleteItemsd(keys=['roi_a', 'roi_p', 'roi_d']) if not debug else None,
@@ -134,6 +145,7 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
             binary_category=self.binary_category,
             image_postfix=cfg.dataset.image_postfix
         )
+        _log_category_stats(data_list, self.category_names, logger)
         super().__init__(
             cfg.train, 
             data_list=data_list,
@@ -159,7 +171,6 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
                 orientation=cfg.preprocess.orientation,
                 missing_keys_handler=_add_zero_mask_like_image,
                 resample_labels_to_match_images=True,
-                lazy=True,
                 image_only=not (debug or keep_meta),
                 log_stats=logger.name if debug else False
             ),
@@ -167,6 +178,8 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
                 keys=['roi_a', 'roi_p', 'roi_d'],
                 name='mask',
                 valid_labels_key='valid_rois',
+                base_meta_key='image',
+                soft_mask=True
             ),
             # Delete unused keys to save memory
             mt.DeleteItemsd(keys=['roi_a', 'roi_p', 'roi_d']) if not debug else None,
@@ -185,6 +198,7 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
             binary_category=self.binary_category,
             image_postfix=cfg.dataset.image_postfix
         )
+        _log_category_stats(data_list, self.category_names, logger)
         super().__init__(
             cfg.eval,
             data_list=data_list,

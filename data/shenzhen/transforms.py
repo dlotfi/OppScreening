@@ -1,46 +1,66 @@
+import os
 from typing import Sequence
 
 import numpy as np
 import torch
 import monai.transforms as mt
 from monai.config import NdarrayOrTensor, KeysCollection
+from monai.data import MetaTensor
 from monai.transforms.utils_pytorch_numpy_unification import unravel_indices, any_np_pt
-from monai.utils import convert_data_type
+from monai.utils import convert_data_type, ensure_tuple, ImageMetaKey
 from scipy.ndimage import uniform_filter
 
-from data.transforms import TransformsBundle
 
-
-class MultiLabelToBinaryMaskd(TransformsBundle):
+class MultiLabelToBinaryMaskd(mt.Ensembled):
     def __init__(
             self,
             keys: KeysCollection,
             name: str,
             valid_labels_key: str,
+            base_meta_key: str = None,
+            soft_mask: bool = False,
     ):
-        super().__init__(keys)
-        self.name = name
+        """
+        A MONAI transform to ensemble multiple binary masks into a single binary mask.
+
+        Args:
+            keys: the keys to be ensembled.
+            name: the key to store the ensembled mask.
+            valid_labels_key: the key containing the valid labels.
+            base_meta_key: the key containing the metadata with the file name.
+            soft_mask: whether to generate a soft mask or a hard binary mask.
+        """
+        ensemble_keys = (valid_labels_key,) + (base_meta_key,) * bool(base_meta_key) + ensure_tuple(keys)
+        super().__init__(ensemble_keys, output_key=name, ensemble=self._ensemble)
         self.valid_labels_key = valid_labels_key
+        self.soft_mask = soft_mask
+        self.base_meta_key = base_meta_key
 
     @staticmethod
-    def _majority_voting(data):
-        multi_label_mask = data[0]
-        valid_labels = data[1]
-        if not any(valid_labels):
-            return torch.zeros((1, *multi_label_mask.shape[1:]), dtype=torch.uint8)  # Shape: (1, H, W, D)
-        valid_masks = torch.as_tensor(multi_label_mask[valid_labels, ...])
-        ensembled_mask = (valid_masks.sum(dim=0, keepdim=True) > (valid_masks.shape[0] / 2)).to(torch.uint8)
-        return ensembled_mask  # Shape: (1, H, W, D)
+    def _add_suffix_to_file_name(filepath, suffix):
+        dirpath = os.path.dirname(filepath)
+        basename = os.path.basename(filepath)
+        i = basename.find(".")
+        return os.path.join(
+            dirpath, f"{basename[:i]}{suffix}{basename[i:]}" if i != -1 else f"{basename}{suffix}")
 
-    def get_transforms(self):
-        concat_key_name = self.name + "_concat"
-        return [
-            mt.ConcatItemsd(keys=self.keys, name=concat_key_name, dim=0),
-            mt.Ensembled(keys=[concat_key_name, self.valid_labels_key],
-                         output_key=self.name,
-                         ensemble=self._majority_voting),
-            mt.DeleteItemsd(keys=concat_key_name)
-        ]
+    def _ensemble(self, data):
+        valid_labels = data[0]
+        base_meta, masks = (data[1], data[2:]) if self.base_meta_key else (None, data[1:])
+        base_meta = base_meta.meta if isinstance(base_meta, MetaTensor) else base_meta
+        if not any(valid_labels):
+            ensembled_mask = torch.zeros_like(masks[0])  # Shape: (1, H, W, D)
+        else:
+            valid_masks = [t for t, v in zip(masks, valid_labels) if v]
+            valid_masks = torch.cat(valid_masks, dim=0)
+            # Create a soft mask, the values can be roughly interpreted as the probability of the pixel being foreground
+            avg_mask = valid_masks.mean(dim=0, keepdim=True)
+            num_valid_labels = sum(valid_labels)
+            ensembled_mask = avg_mask if self.soft_mask else (avg_mask > num_valid_labels / 2).to(torch.uint8)
+        if isinstance(ensembled_mask, MetaTensor) and base_meta:
+            ensembled_mask.meta[ImageMetaKey.FILENAME_OR_OBJ] = self._add_suffix_to_file_name(
+                base_meta[ImageMetaKey.FILENAME_OR_OBJ], "_mask")
+        return ensembled_mask  # Shape: (1, H, W, D)
 
 
 class BinaryMaskToGlobalLabeld(mt.MapTransform):
@@ -54,7 +74,7 @@ class BinaryMaskToGlobalLabeld(mt.MapTransform):
         d = dict(data)  # Make a copy of the input data dictionary.
         for key in self.key_iterator(d):  # Iterate over the specified keys.
             assert d[key].ndim == 4 and d[key].shape[0] == 1, "binary mask must have shape (1, H, W, D)"
-            label = int((d[key] > 0).sum() / d[key].numel() >= self.threshold)
+            label = int(d[key].sum() / d[key].numel() > self.threshold)
             if self.category_key:
                 label = d[self.category_key] * label
             d[key + self.output_postfix] = label
@@ -136,13 +156,12 @@ class FgBgThresholdToIndices(mt.FgBgToIndices):
         valid_crop_mask[tuple(slice(h, -h) for h in crop_size // 2)] = True
 
         # We'll use uniform_filter on a binary label mask to compute the local fraction of label>0
-        fg_label = (label > 0).astype(np.float32)
-        if not np.any(fg_label):
+        if not np.any(label > 0):
             valid_fg_centers = np.zeros_like(label, dtype=bool)
             valid_bg_centers = valid_image_mask & valid_crop_mask
         else:
             local_fg_fraction = uniform_filter(
-                fg_label,
+                label.astype(np.float32),
                 size=tuple(crop_size),  # kernel size
                 mode="constant",
                 cval=0.0,  # assume zero outside boundaries

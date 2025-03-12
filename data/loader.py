@@ -24,7 +24,7 @@ class PartitionedDataLoader(DataLoader):
         compose_transform = mt.Compose(
             self.transforms,
             log_stats=logger.name if debug else False,
-            lazy=None  # to perform lazy execution only on lazy transforms that have their `lazy` property set to True
+            lazy=False  # make sure transforms are not applied lazily, as it causes issues
         )
         if self.cfg.cache_rate:
             dataset = CacheDataset(
@@ -35,7 +35,7 @@ class PartitionedDataLoader(DataLoader):
             )
         else:
             dataset = Dataset(data_partition, transform=compose_transform)
-        logger.info(f"{self.__class__.__name__} (rank{get_rank()}):  "
+        logger.info(f"{self.__class__.__name__}:  "
                     f"Number of samples: {len(dataset)}  "
                     f"Batch Size: {batch_size}")
         super().__init__(

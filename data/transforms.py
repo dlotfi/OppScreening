@@ -37,28 +37,7 @@ class TransformsBundle(mt.MapTransform):
         raise NotImplementedError
 
 
-class LazyTransformsBundle(TransformsBundle, mt.LazyTransform):
-    def __init__(self, keys: KeysCollection, log_stats: bool | str = False, lazy: bool | None = False):
-        TransformsBundle.__init__(self, keys, log_stats)
-        mt.LazyTransform.__init__(self, lazy)
-
-    def __call__(self, data, threading=False, lazy: bool | None = None):
-        lazy_ = self.lazy if lazy is None else lazy
-        result = execute_compose(
-            data=data,
-            transforms=self.transforms,
-            threading=threading,
-            log_stats=self.log_stats,
-            lazy=lazy_
-        )
-        return result
-
-    @abstractmethod
-    def get_transforms(self):
-        raise NotImplementedError
-
-
-class DefaultInitTransformsd(LazyTransformsBundle):
+class DefaultInitTransformsd(TransformsBundle):
     def __init__(
             self,
             keys: KeysCollection,
@@ -68,10 +47,9 @@ class DefaultInitTransformsd(LazyTransformsBundle):
             missing_keys_handler: Optional[Callable] = None,
             image_only: bool = True,
             resample_labels_to_match_images: bool = False,
-            lazy: bool = True,
             log_stats: bool | str = False,
     ):
-        super().__init__(keys, log_stats, lazy)
+        super().__init__(keys, log_stats)
         self.label_keys = ensure_tuple(label_keys)
         self.spacing = spacing
         self.orientation = orientation
