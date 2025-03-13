@@ -16,11 +16,14 @@
     },
     "preprocess": {
         "spacing": [1, 1, 1],
-        "orientation": "RAS"
+        "orientation": "RAS",
+        "intensity_range": [-175, 275],  // [min, max] (Optional)
+        "zscore_normalize": true
     },
     "train": {
         "loss": {
-            "name": "CrossEntropy"
+            "name": "CrossEntropy",  // "CrossEntropy", "Focal" (gamma: float)
+            "weight": [1, 1, 1, 1, 1, 1, 1]  // Class weights in loss (Optional)
         },
         "optimizer": {
             "name": "Adam",

@@ -41,12 +41,14 @@ class DefaultInitTransformsd(TransformsBundle):
     def __init__(
             self,
             keys: KeysCollection,
-            label_keys: KeysCollection | None = None,
+            label_keys: KeysCollection,
             spacing: Sequence[float] | float | None = None,
             orientation: str | None = None,
             missing_keys_handler: Optional[Callable] = None,
             image_only: bool = True,
             resample_labels_to_match_images: bool = False,
+            intensity_range: Sequence[float] | None = None,
+            zscore_normalize: bool = False,
             log_stats: bool | str = False,
     ):
         super().__init__(keys, log_stats)
@@ -61,6 +63,10 @@ class DefaultInitTransformsd(TransformsBundle):
             warnings.warn(
                 "resample_labels_to_match_images is set to True, but there are multiple image keys. "
                 "The first image key will be used as the reference for resampling labels.")
+        assert len(intensity_range) == 2 or intensity_range is None, \
+            "intensity_range must be a sequence of two elements"
+        self.intensity_range = intensity_range
+        self.zscore_normalize = zscore_normalize
 
     def get_transforms(self):
         interpolation_mode = 'bilinear' if self.resample_labels_to_match_images else \
@@ -85,7 +91,13 @@ class DefaultInitTransformsd(TransformsBundle):
             mt.ResampleToMatchd(
                 keys=self.label_keys, key_dst=self.image_keys[0], mode='nearest'
             ) if self.resample_labels_to_match_images else None,
-            mt.ScaleIntensityd(keys=self.image_keys),
+            mt.ScaleIntensityRanged(
+                keys=self.image_keys, a_min=self.intensity_range[0], a_max=self.intensity_range[1],
+                b_min=0.0, b_max=1.0, clip=True
+            ) if self.intensity_range is not None else mt.ScaleIntensityd(keys=self.image_keys),
+            mt.NormalizeIntensityd(
+                keys=self.image_keys, nonzero=True, channel_wise=True
+            ) if self.zscore_normalize else None,
         ]
 
 

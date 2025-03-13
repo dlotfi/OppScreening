@@ -83,8 +83,11 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
                 missing_keys_handler=_add_zero_mask_like_image,
                 resample_labels_to_match_images=True,
                 image_only=not debug,
+                intensity_range=cfg.preprocess.intensity_range,
+                zscore_normalize=cfg.preprocess.zscore_normalize,
                 log_stats=logger.name if debug else False
             ),
+            # Ensemble ROIs into a single mask
             MultiLabelToBinaryMaskd(
                 keys=['roi_a', 'roi_p', 'roi_d'],
                 name='mask',
@@ -94,6 +97,22 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
             ),
             # Delete unused keys to save memory
             mt.DeleteItemsd(keys=['roi_a', 'roi_p', 'roi_d']) if not debug else None,
+            # Crop out the empty space around the image
+            mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
+            # Spatial augmentations that may add padding to the image or move part of the image out of the fov,
+            # so better to be applied before random patch sampling.
+            # Although having random transforms before FgBgThresholdToIndicesd, makes the caching less efficient.
+            mt.RandAffined(
+                keys=keys,
+                rotate_range=(0.1, 0.1, 0.1),  # rotate each axis ±0.1 radians
+                scale_range=(0.1, 0.1, 0.1),  # scale factor in [0.9, 1.1]
+                shear_range=(0.1, 0.1, 0.1),  # shear each axis ±0.1 radians
+                mode=interpolation_mode,
+                padding_mode="border",
+                prob=0.5,  # single probability for all affine transformations
+            ),
+            # mt.RandGridDistortiond(keys=keys, mode=interpolation_mode, distort_limit=0.02, prob=0.5),  # Computationally expensive
+            # Find positions having the criteria as foreground and background
             FgBgThresholdToIndicesd(
                 keys='mask',
                 image_key='image',
@@ -103,31 +122,30 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
                 fg_threshold=cfg.train.patch_fg_threshold,
                 bg_threshold=0.0
             ),
-            # Random Patch Sampling
+            # Random patch sampling
             RandomPatchd(
                 keys=keys,
                 image_key='image',
+                # mask_key='mask',
                 patch_size=cfg.train.patch_size,
                 patch_per_sample=cfg.train.patch_per_sample,
                 patch_fg_num=cfg.train.patch_fg_num,
                 fg_indices_key='mask_fg_indices',
                 bg_indices_key='mask_bg_indices'
             ),
-            # Random Augmentations
-            # mt.RandFlipd(keys='image', spatial_axis=[0, 1, 2], prob=0.5),  # Not useful if lesion characteristics depend on orientation
-            mt.RandRotated(keys=keys, mode=interpolation_mode, range_x=0.1, range_y=0.1, range_z=0.1, prob=0.5),
-            mt.RandZoomd(keys=keys, mode=interpolation_mode, min_zoom=0.9, max_zoom=1.1, prob=0.5),
-            mt.RandGridDistortiond(keys='image', distort_limit=0.02, prob=0.5),
+            # Spatial and intensity augmentations that can be applied to patches, without any side effects
+            mt.RandFlipd(keys=keys, spatial_axis=[0, 1, 2], prob=0.5),  # Not useful if lesion characteristics depend on orientation
             mt.RandAdjustContrastd(keys='image', gamma=(0.7, 1.5), prob=0.5),
             mt.RandShiftIntensityd(keys='image', offsets=0.05, prob=0.5),
-            mt.RandHistogramShiftd(keys='image', num_control_points=3, prob=0.5),
+            # mt.RandHistogramShiftd(keys='image', num_control_points=(3, 5), prob=0.5),
             mt.RandGaussianNoised(keys='image', mean=0, std=0.01, prob=0.5),
-            # mt.RandGaussianSmoothd(keys='image', sigma_x=(0.5, 1.5), prob=0.5),  # Not useful if lesions are very small
-            # -------------------
+            mt.RandGaussianSmoothd(keys='image', sigma_x=(0.5, 1.5), prob=0.5),  # Not useful if lesions are very small
+            # Save images and masks for debugging purposes
             SafeSaveImaged(
                 keys=keys,
                 output_dir=os.path.join(cfg.run_dir, "train_saved_samples"),
             ) if debug else None,
+            # Create a global label for each patch based on the mask
             BinaryMaskToGlobalLabeld(
                 keys='mask',
                 output_postfix='_label',
@@ -152,7 +170,7 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
             transforms=transforms,
             seed=seed,
             logger=logger,
-            shuffle=False,
+            shuffle=True,
             debug=debug
         )
 
@@ -172,8 +190,11 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
                 missing_keys_handler=_add_zero_mask_like_image,
                 resample_labels_to_match_images=True,
                 image_only=not (debug or keep_meta),
+                intensity_range=cfg.preprocess.intensity_range,
+                zscore_normalize=cfg.preprocess.zscore_normalize,
                 log_stats=logger.name if debug else False
             ),
+            # Ensemble ROIs into a single mask
             MultiLabelToBinaryMaskd(
                 keys=['roi_a', 'roi_p', 'roi_d'],
                 name='mask',
@@ -183,6 +204,7 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
             ),
             # Delete unused keys to save memory
             mt.DeleteItemsd(keys=['roi_a', 'roi_p', 'roi_d']) if not debug else None,
+            # Save images and masks for debugging purposes
             SafeSaveImaged(
                 keys=['image', 'mask', 'roi_a', 'roi_p', 'roi_d'],
                 output_dir=os.path.join(cfg.run_dir, "eval_saved_samples"),
@@ -213,20 +235,25 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
 if __name__ == "__main__":
     from utils import setup_logger, TraceObjectsOnly, DefaultEasyDict
     from monai.utils import WorkflowProfiler
+    import torch.multiprocessing as mp
+    mp.set_sharing_strategy('file_system')
 
     # os.environ["MONAI_DEBUG"] = "True"
     cfg = DefaultEasyDict({
         "run_dir": "runs",
         "dataset": {
             "data_dir": "datasets/Shenzhen_Hospital",
-            "metadata_path": "datasets/Shenzhen_Hospital/metadata_debug.csv",
-            "categories": ["Normal", "PDAC", "Cystadenoma", "PNET", "SPT", "IPMN", "Other"]
+            "metadata_path": "datasets/Shenzhen_Hospital/metadata4.csv",
+            "categories": ["Normal", "PDAC", "Cystadenoma", "PNET", "SPT", "IPMN"]
         },
         "preprocess": {
             "spacing": (0.8, 0.8, 0.8),
             "orientation": "LPS",
+            "intensity_range": (-175, 275),
+            "zscore_normalize": True
         },
         "train": {
+            "binary_category": True,
             "batch_size": 1,
             "num_workers": 0,
             "cache_rate": 0.0,
@@ -236,6 +263,7 @@ if __name__ == "__main__":
             "patch_fg_threshold": 0.01,
         },
         "eval": {
+            "binary_category": True,
             "num_workers": 0,
             "cache_rate": 0.0,
         }
