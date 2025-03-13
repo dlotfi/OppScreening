@@ -95,11 +95,11 @@ def sliding_patch_inference(
     torch.Tensor: A tensor of shape (B, H_p, W_p, D_p, N) containing the outputs
     from each overlapping patch.
     """
-    # Convert overlap fraction to number of overlapping voxels
-    overlap_pixels = [int(o * r) for o, r in zip([overlap] * 3, roi_size)]
+    # Convert overlap fraction to step size in each dimension
+    scan_intervals = [int((1 - o) * r) for o, r in zip([overlap] * 3, roi_size)]
 
     # Slices along the spatial dimensions only
-    patch_slices = dense_patch_slices(inputs.shape[2:], roi_size, overlap_pixels)
+    patch_slices = dense_patch_slices(inputs.shape[2:], roi_size, scan_intervals)
     total_spatial_patches = len(patch_slices)
 
     # Infer the number of patches in each dimension by grouping slices
