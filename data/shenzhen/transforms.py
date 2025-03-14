@@ -1,13 +1,11 @@
-import os
 from typing import Sequence
 
 import numpy as np
 import torch
 import monai.transforms as mt
 from monai.config import NdarrayOrTensor, KeysCollection
-from monai.data import MetaTensor
 from monai.transforms.utils_pytorch_numpy_unification import unravel_indices, any_np_pt
-from monai.utils import convert_data_type, ensure_tuple, ImageMetaKey
+from monai.utils import convert_data_type, ensure_tuple
 from scipy.ndimage import uniform_filter
 
 
@@ -17,7 +15,6 @@ class MultiLabelToBinaryMaskd(mt.Ensembled):
             keys: KeysCollection,
             name: str,
             valid_labels_key: str,
-            base_meta_key: str = None,
             soft_mask: bool = False,
     ):
         """
@@ -27,27 +24,16 @@ class MultiLabelToBinaryMaskd(mt.Ensembled):
             keys: the keys to be ensembled.
             name: the key to store the ensembled mask.
             valid_labels_key: the key containing the valid labels.
-            base_meta_key: the key containing the metadata with the file name.
             soft_mask: whether to generate a soft mask or a hard binary mask.
         """
-        ensemble_keys = (valid_labels_key,) + (base_meta_key,) * bool(base_meta_key) + ensure_tuple(keys)
+        ensemble_keys = (valid_labels_key,) + ensure_tuple(keys)
         super().__init__(ensemble_keys, output_key=name, ensemble=self._ensemble)
         self.valid_labels_key = valid_labels_key
         self.soft_mask = soft_mask
-        self.base_meta_key = base_meta_key
-
-    @staticmethod
-    def _add_suffix_to_file_name(filepath, suffix):
-        dirpath = os.path.dirname(filepath)
-        basename = os.path.basename(filepath)
-        i = basename.find(".")
-        return os.path.join(
-            dirpath, f"{basename[:i]}{suffix}{basename[i:]}" if i != -1 else f"{basename}{suffix}")
 
     def _ensemble(self, data):
         valid_labels = data[0]
-        base_meta, masks = (data[1], data[2:]) if self.base_meta_key else (None, data[1:])
-        base_meta = base_meta.meta if isinstance(base_meta, MetaTensor) else base_meta
+        masks = data[1:]
         if not any(valid_labels):
             ensembled_mask = torch.zeros_like(masks[0])  # Shape: (1, H, W, D)
         else:
@@ -57,9 +43,6 @@ class MultiLabelToBinaryMaskd(mt.Ensembled):
             avg_mask = valid_masks.mean(dim=0, keepdim=True)
             num_valid_labels = sum(valid_labels)
             ensembled_mask = avg_mask if self.soft_mask else (avg_mask > num_valid_labels / 2).to(torch.uint8)
-        if isinstance(ensembled_mask, MetaTensor) and base_meta:
-            ensembled_mask.meta[ImageMetaKey.FILENAME_OR_OBJ] = self._add_suffix_to_file_name(
-                base_meta[ImageMetaKey.FILENAME_OR_OBJ], "_mask")
         return ensembled_mask  # Shape: (1, H, W, D)
 
 
@@ -252,23 +235,3 @@ class FgBgThresholdToIndicesd(mt.FgBgToIndicesd):
             image_threshold=image_threshold,
             output_shape=output_shape,
         )
-
-
-class RenameItemsd(mt.MapTransform):
-    def __init__(self, mappings, allow_missing_keys=True):
-        """
-        A MONAI transform to rename dictionary keys.
-
-        Args:
-            mappings (dict): Mapping of old keys to new keys.
-            allow_missing_keys (bool): Whether to ignore keys that are not found.
-        """
-        super().__init__(keys=mappings.keys(), allow_missing_keys=allow_missing_keys)
-        self.mappings = mappings
-
-    def __call__(self, data):
-        new_data = {}
-        for key, value in data.items():
-            new_key = self.mappings.get(key, key)  # Rename if in dictionary
-            new_data[new_key] = value
-        return new_data

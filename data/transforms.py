@@ -5,8 +5,9 @@ from typing import Sequence, Optional, Callable
 
 import monai.transforms as mt
 from monai.config import KeysCollection
+from monai.data import MetaTensor
 from monai.transforms.compose import execute_compose
-from monai.utils import ensure_tuple
+from monai.utils import ensure_tuple, ImageMetaKey, ensure_tuple_rep, PostFix
 
 from utils import is_main_process
 
@@ -142,18 +143,32 @@ class RandomPatchd(mt.RandCropByPosNegLabeld):
         )
 
 
-class SafeSaveImaged(mt.SaveImaged):
-    def __init__(self,
-                 keys: KeysCollection,
-                 output_dir: str):
+class SafeSaveImaged(TransformsBundle):
+    """
+    A MONAI transform to save images to disk.
+
+    Args:
+        keys: Keys to save from the input dictionary.
+        output_dir: Directory to save the images.
+        add_key_suffix: Whether to add the key name as a suffix to the filename.
+    """
+    def __init__(self, keys: KeysCollection, output_dir: str, add_key_suffix: bool = False):
+        super().__init__(keys)
+        self.output_dir = output_dir
+        self.add_key_suffix = add_key_suffix
         if is_main_process():
-            os.makedirs(output_dir, exist_ok=True)
-        super().__init__(
-            keys=keys,
-            output_dir=output_dir,
-            output_ext=".nii.gz",
-            allow_missing_keys=True
-        )
+            os.makedirs(self.output_dir, exist_ok=True)
+
+    def get_transforms(self):
+        return [
+            AddKeySuffixToFileName(keys=self.keys) if self.add_key_suffix else None,
+            mt.SaveImaged(
+                keys=self.keys,
+                output_dir=self.output_dir,
+                output_ext=".nii.gz",
+                allow_missing_keys=True
+            )
+        ]
 
 
 class SafeLoadImaged(mt.LoadImaged):
@@ -219,4 +234,61 @@ class EnsureTypeAll(mt.Transform):
         d = dict(data)
         for key in d.keys():
             d[key] = self.converter(d[key])
+        return d
+
+
+class RenameItemsd(mt.MapTransform):
+    def __init__(self, mappings, allow_missing_keys=True):
+        """
+        A MONAI transform to rename dictionary keys.
+
+        Args:
+            mappings (dict): Mapping of old keys to new keys.
+            allow_missing_keys (bool): Whether to ignore keys that are not found.
+        """
+        super().__init__(keys=mappings.keys(), allow_missing_keys=allow_missing_keys)
+        self.mappings = mappings
+
+    def __call__(self, data):
+        new_data = {}
+        for key, value in data.items():
+            new_key = self.mappings.get(key, key)  # Rename if in dictionary
+            new_data[new_key] = value
+        return new_data
+
+
+class AddKeySuffixToFileName(mt.MapTransform):
+    """
+    Add key name as suffix to the filename in the metadata.
+    """
+    def __init__(
+            self,
+            keys: KeysCollection,
+            meta_keys: KeysCollection | None = None,
+            meta_key_postfix: str = PostFix.meta()
+    ):
+        super().__init__(keys)
+        self.meta_keys = ensure_tuple_rep(meta_keys, len(self.keys))
+        self.meta_key_postfix = ensure_tuple_rep(meta_key_postfix, len(self.keys))
+
+    @staticmethod
+    def _add_suffix_to_file_name(filepath, suffix):
+        dirpath = os.path.dirname(filepath)
+        basename = os.path.basename(filepath)
+        i = basename.find(".")
+        return os.path.join(
+            dirpath, f"{basename[:i]}{suffix}{basename[i:]}" if i != -1 else f"{basename}{suffix}")
+
+    def __call__(self, data):
+        d = dict(data)  # Make a copy of the input data dictionary.
+        for key, meta_key, meta_key_postfix in self.key_iterator(d, self.meta_keys, self.meta_key_postfix):
+            if isinstance(d[key], MetaTensor):
+                d[key].meta[ImageMetaKey.FILENAME_OR_OBJ] = self._add_suffix_to_file_name(
+                    d[key].meta[ImageMetaKey.FILENAME_OR_OBJ], f"_{key}")
+            if meta_key is None and meta_key_postfix is not None:
+                meta_key = f"{key}_{meta_key_postfix}"
+            meta_data = d.get(meta_key) if meta_key is not None else None
+            if meta_data is not None:
+                meta_data[ImageMetaKey.FILENAME_OR_OBJ] = self._add_suffix_to_file_name(
+                    meta_data[ImageMetaKey.FILENAME_OR_OBJ], f"_{key}")
         return d

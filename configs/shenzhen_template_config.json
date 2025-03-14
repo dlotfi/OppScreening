@@ -6,7 +6,8 @@
         "name": "DATASET_NAME",
         "data_dir": "ROOT_DIR_OF_DATASET",
         "metadata_path": "PATH_TO_METADATA_CSV_FILE",
-        "categories": ["Normal", "PDAC", "Cystadenoma", "PNET", "SPT", "IPMN", "Other"]
+        "categories": ["Normal", "PDAC", "Cystadenoma", "PNET", "SPT", "IPMN", "Other"],
+        "image_postfix": "P"  // If want to load post contrast (A, P, or D) CTs (OPTIONAL)
     },
     "model": {
         "name": "ARCHITECTURE_NAME",
@@ -17,13 +18,15 @@
     "preprocess": {
         "spacing": [1, 1, 1],
         "orientation": "RAS",
-        "intensity_range": [-175, 275],  // [min, max] (Optional)
-        "zscore_normalize": true
+        "intensity_range": [-175, 275],  // [min, max] (OPTIONAL)
+        "zscore_normalize": true,
+        "crop_roi": true,  // If true, the ROI (Pancreas and its surrounding area) will be cropped from the image
+        "crop_roi_margin": 50  // Margin around the ROI (OPTIONAL)
     },
     "train": {
         "loss": {
             "name": "CrossEntropy",  // "CrossEntropy", "Focal" (gamma: float)
-            "weight": [1, 1, 1, 1, 1, 1, 1]  // Class weights in loss (Optional)
+            "weight": [1, 1, 1, 1, 1, 1, 1]  // Class weights in loss (OPTIONAL)
         },
         "optimizer": {
             "name": "Adam",
