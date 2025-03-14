@@ -63,7 +63,7 @@ class DefaultInitTransformsd(TransformsBundle):
             warnings.warn(
                 "resample_labels_to_match_images is set to True, but there are multiple image keys. "
                 "The first image key will be used as the reference for resampling labels.")
-        assert len(intensity_range) == 2 or intensity_range is None, \
+        assert intensity_range is None or len(intensity_range) == 2, \
             "intensity_range must be a sequence of two elements"
         self.intensity_range = intensity_range
         self.zscore_normalize = zscore_normalize

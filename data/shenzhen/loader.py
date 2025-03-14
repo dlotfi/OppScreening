@@ -134,12 +134,13 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
                 bg_indices_key='mask_bg_indices'
             ),
             # Spatial and intensity augmentations that can be applied to patches, without any side effects
-            mt.RandFlipd(keys=keys, spatial_axis=[0, 1, 2], prob=0.5),  # Not useful if lesion characteristics depend on orientation
+            mt.RandFlipd(keys=keys, spatial_axis=[0, 1, 2], prob=0.5),
             mt.RandAdjustContrastd(keys='image', gamma=(0.7, 1.5), prob=0.5),
             mt.RandShiftIntensityd(keys='image', offsets=0.05, prob=0.5),
             # mt.RandHistogramShiftd(keys='image', num_control_points=(3, 5), prob=0.5),
             mt.RandGaussianNoised(keys='image', mean=0, std=0.01, prob=0.5),
-            mt.RandGaussianSmoothd(keys='image', sigma_x=(0.5, 1.5), prob=0.5),  # Not useful if lesions are very small
+            mt.RandGaussianSmoothd(
+                keys='image', sigma_x=(0, 0.5), sigma_y=(0, 0.5), sigma_z=(0, 0.5), prob=0.2),
             # Save images and masks for debugging purposes
             SafeSaveImaged(
                 keys=keys,
