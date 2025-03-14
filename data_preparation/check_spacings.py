@@ -68,6 +68,6 @@ def check_files_exist(root_dir, csv_path, csv_out_path):
 
 # Example usage
 root_directory = '../datasets/Shenzhen_Hospital'
-csv_file_path = '../datasets/Shenzhen_Hospital/metadata.csv'
-csv_out_file_path = '../datasets/Shenzhen_Hospital/metadata_spacings.csv'
+csv_file_path = '../datasets/Shenzhen_Hospital/metadata4.csv'
+csv_out_file_path = '../datasets/Shenzhen_Hospital/metadata4_spacings.csv'
 check_files_exist(root_directory, csv_file_path, csv_out_file_path)
