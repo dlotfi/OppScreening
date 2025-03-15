@@ -7,6 +7,7 @@ import monai.transforms as mt
 from monai.data import MetaTensor
 from monai.utils import MetaKeys
 
+from utils import get_filename_from_meta
 from data.loader import PartitionedDataLoader
 from data.shenzhen.transforms import MultiLabelToBinaryMaskd, FgBgThresholdToIndicesd, BinaryMaskToGlobalLabeld
 from data.transforms import DefaultInitTransformsd, DefaultFinalTransformsd, RandomPatchd, SafeSaveImaged, RenameItemsd
@@ -84,8 +85,14 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
                 image_only=not debug,
                 intensity_range=cfg.preprocess.intensity_range,
                 zscore_normalize=cfg.preprocess.zscore_normalize,
-                log_stats=logger.name if debug else False
+                # log_stats=logger.name if debug else False
             ),
+            # DEBUGGING: Log image shape and path after loading
+            mt.DataStatsd(
+                keys='image', name=logger.name, prefix='Loaded Image',
+                additional_info=lambda x: get_filename_from_meta(x.meta),
+                data_type=False, data_shape=True, value_range=False, data_value=False,
+            ) if debug else None,
             # Ensemble ROIs into a single mask
             MultiLabelToBinaryMaskd(
                 keys=['roi_a', 'roi_p', 'roi_d'],
@@ -95,10 +102,20 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
             ),
             # Crop the non-empty part of the image
             mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
+            # DEBUGGING: Log image shape after cropping the foreground
+            mt.DataStatsd(
+                keys='image', name=logger.name, prefix='Cropped Foreground Image',
+                data_type=False, data_shape=True, value_range=False, data_value=False,
+            ) if debug else None,
             # Crop the ROI (Pancreas and its surrounding area) if provided
             mt.CropForegroundd(
                 keys=keys, source_key='crop_roi', margin=cfg.preprocess.crop_roi_margin or 0, allow_smaller=True
             ) if cfg.preprocess.crop_roi else None,
+            # DEBUGGING: Log image shape after cropping ROI
+            mt.DataStatsd(
+                keys='image', name=logger.name, prefix='Cropped ROI Image',
+                data_type=False, data_shape=True, value_range=False, data_value=False,
+            ) if cfg.preprocess.crop_roi and debug else None,
             # Delete unused keys to save memory
             mt.DeleteItemsd(keys=roi_keys) if not debug else None,
             # Spatial augmentations that may add padding to the image or move part of the image out of the fov,
@@ -124,6 +141,12 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
                 fg_threshold=cfg.train.patch_fg_threshold,
                 bg_threshold=0.0
             ),
+            # DEBUGGING: Log the foreground and background indices shapes
+            mt.DataStatsd(
+                keys=['mask_fg_indices', 'mask_bg_indices'], name=logger.name,
+                prefix=['Foreground Indices', 'Background Indices'],
+                data_type=False, data_shape=True, value_range=False, data_value=False
+            ) if debug else None,
             # Random patch sampling
             RandomPatchd(
                 keys=keys,
@@ -143,7 +166,7 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
             mt.RandGaussianNoised(keys='image', mean=0, std=0.01, prob=0.5),
             mt.RandGaussianSmoothd(
                 keys='image', sigma_x=(0, 0.5), sigma_y=(0, 0.5), sigma_z=(0, 0.5), prob=0.2),
-            # Save images and masks for debugging purposes
+            # DEBUGGING: Save the images and masks for debugging purposes
             SafeSaveImaged(
                 keys=keys,
                 output_dir=os.path.join(cfg.run_dir, "train_saved_samples"),
@@ -202,6 +225,12 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
                 zscore_normalize=cfg.preprocess.zscore_normalize,
                 log_stats=logger.name if debug else False
             ),
+            # DEBUGGING: Log image shape and path after loading
+            mt.DataStatsd(
+                keys='image', name=logger.name, prefix='Loaded Image',
+                additional_info=lambda x: get_filename_from_meta(x.meta),
+                data_type=False, data_shape=True, value_range=False, data_value=False,
+            ) if debug else None,
             # Ensemble ROIs into a single mask
             MultiLabelToBinaryMaskd(
                 keys=['roi_a', 'roi_p', 'roi_d'],
@@ -217,7 +246,7 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
             ) if cfg.preprocess.crop_roi else None,
             # Delete unused keys to save memory
             mt.DeleteItemsd(keys=roi_keys) if not debug else None,
-            # Save images and masks for debugging purposes
+            # DEBUGGING: Save images and masks for debugging purposes
             SafeSaveImaged(
                 keys=keys,
                 output_dir=os.path.join(cfg.run_dir, "eval_saved_samples"),
@@ -259,11 +288,11 @@ if __name__ == "__main__":
         "run_dir": "runs",
         "dataset": {
             "data_dir": "datasets/Shenzhen_Hospital",
-            "metadata_path": "datasets/Shenzhen_Hospital/metadata_debug.csv",
+            "metadata_path": "datasets/Shenzhen_Hospital/metadata4.csv",
             "categories": ["Normal", "PDAC", "Cystadenoma", "PNET", "SPT", "IPMN"]
         },
         "preprocess": {
-            "spacing": (0.8, 0.8, 0.8),
+            "spacing": (0.7, 0.7, 1.4),
             "orientation": "LPS",
             "intensity_range": (-175, 275),
             "zscore_normalize": True,
@@ -275,10 +304,10 @@ if __name__ == "__main__":
             "batch_size": 1,
             "num_workers": 0,
             "cache_rate": 0.0,
-            "patch_size": (48, 48, 48),
+            "patch_size": (96, 96, 48),
             "patch_per_sample": 4,
             "patch_fg_num": 3,
-            "patch_fg_threshold": 0.01,
+            "patch_fg_threshold": 0.001,
         },
         "eval": {
             "binary_category": True,
@@ -287,7 +316,7 @@ if __name__ == "__main__":
         }
     })
 
-    logger = setup_logger(name="TestShenzhenDataLoader", debug=True)
+    logger = setup_logger(name="TestShenzhenDataLoader", output="runs/loader_log.txt", debug=True)
     train_loader = ShenzhenTrainDataLoader(cfg, logger, seed=0, debug=True)
     eval_loader = ShenzhenEvalDataLoader(cfg, logger, debug=True)
     print("Train data loader ....")

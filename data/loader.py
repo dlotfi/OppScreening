@@ -23,7 +23,7 @@ class PartitionedDataLoader(DataLoader):
         batch_size = self.cfg.batch_size // get_world_size()
         compose_transform = mt.Compose(
             self.transforms,
-            log_stats=logger.name if debug else False,
+            # log_stats=logger.name if debug else False,
             lazy=False  # make sure transforms are not applied lazily, as it causes issues
         )
         if self.cfg.cache_rate:

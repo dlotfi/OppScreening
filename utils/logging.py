@@ -46,18 +46,6 @@ def setup_logger(
     logger.propagate = enable_propagation
     distributed_rank = get_rank()
 
-    # Capture warnings
-    if capture_warnings:
-        def custom_warning_handler(message, category, filename, lineno, file=None, line=None):
-            log_message = f"{filename}:{lineno}: {category.__name__}: {message}"
-            logger.warning(log_message)
-        # Redirect warnings to the custom handler
-        warnings.showwarning = custom_warning_handler
-
-    # Add the log filter
-    if log_filter is not None:
-        logger.addFilter(log_filter)
-
     plain_formatter = logging.Formatter(
         "[%(asctime)s] %(name)s %(levelname)s: %(message)s", datefmt="%m/%d %H:%M:%S"
     )
@@ -75,14 +63,32 @@ def setup_logger(
         else:
             filename = os.path.join(output, "log.txt")
         if distributed_rank > 0:
-            filename = filename + f".distributed_rank{distributed_rank}"
-        os.makedirs(os.path.dirname(filename), exist_ok=True)
+            filename = filename + f".rank{distributed_rank}"
+        log_dir = os.path.dirname(filename)
+        if log_dir:
+            os.makedirs(log_dir, exist_ok=True)
 
         fh = logging.StreamHandler(_cached_log_stream(filename))
         fh.setFormatter(plain_formatter)
         logger.addHandler(fh)
 
     logger.log_params = lambda *args, **kwargs: _log_params(logger, *args, **kwargs)
+
+    # Add the log filter
+    if log_filter is not None:
+        logger.addFilter(log_filter)
+
+    # Capture warnings
+    if capture_warnings:
+        # Initialize logging to capture all warnings
+        logging.captureWarnings(True)
+        # By default, captured warnings go to the "py.warnings" logger
+        warning_logger = logging.getLogger("py.warnings")
+        if log_filter is not None:
+            warning_logger.addFilter(log_filter)
+        for handler in logger.handlers:
+            warning_logger.addHandler(handler)
+        warning_logger.setLevel(logging.WARNING)
 
     return logger
 

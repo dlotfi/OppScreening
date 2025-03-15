@@ -5,12 +5,11 @@ import pandas as pd
 import torch
 import torch.nn.functional as F
 from monai.transforms import SaveImaged, Transform
-from monai.utils import ImageMetaKey
 
 from data import ShenzhenEvalDataLoader, get_shenzhen_categories
 from engine import DefaultEvaluator, AUROCMetric, ConfMatMetric
 from patch_aggregator import PatchAggregator
-from utils import sliding_patch_inference
+from utils import sliding_patch_inference, get_filename_from_meta
 
 
 class Evaluator(DefaultEvaluator):
@@ -55,7 +54,7 @@ class Evaluator(DefaultEvaluator):
             self.cfg.dataset.categories, self.cfg.eval.binary_category)
 
         def custom_name_formatter(metadict: dict, saver: Transform):
-            subject = metadict[ImageMetaKey.FILENAME_OR_OBJ]
+            subject = get_filename_from_meta(metadict)
             key_name = metadict["key"]
             return {"subject": f"{subject}", "idx": key_name}
 
@@ -102,7 +101,7 @@ class Evaluator(DefaultEvaluator):
                 sample_dict[f"prob_{c}"] = patch_probs[i][..., c]
                 sample_dict[f"prob_{c}_meta_dict"] = prob_meta
             saver(sample_dict)
-            filename = os.path.basename(meta_dict[ImageMetaKey.FILENAME_OR_OBJ])
+            filename = os.path.basename(get_filename_from_meta(meta_dict))
             rows.append([filename] + volume_probs[i].tolist())
 
         columns = ["File Name"] + category_names

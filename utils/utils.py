@@ -4,7 +4,7 @@ from typing import Tuple, Callable, Sequence, Dict
 
 import torch
 from monai.data import dense_patch_slices
-from monai.utils import set_determinism
+from monai.utils import set_determinism, ImageMetaKey
 
 from .comm import get_rank
 
@@ -149,3 +149,10 @@ class TraceObjectsOnly:
     def __call__(self, frame):
         self_obj = frame.f_locals.get("self", None)
         return frame.f_code.co_name == "__call__" and self_obj in self.objects
+
+
+def get_filename_from_meta(metadict: Dict) -> str:
+    """
+    Get the filename from the metadata dictionary.
+    """
+    return metadict[ImageMetaKey.FILENAME_OR_OBJ]
