@@ -125,10 +125,15 @@ class DefaultTrainer:
             extra_info = self.checkpoint_saver.load(ckpt_path, self.model, self.optimizer)
             self.start_epoch = extra_info["epoch"] + 1
             if extra_info["best_metric"] is not None:
-                main_metric_name, self.best_metric = \
+                main_metric_name, best_metric = \
                     list(extra_info["best_metric"].items())[0]
-                self.main_metric = next(m for m in self.metrics if m.name == main_metric_name)
-                self.best_epoch = extra_info["best_epoch"]
+                if self.main_metric.fullname == main_metric_name:
+                    self.best_metric = best_metric
+                    self.best_epoch = extra_info["best_epoch"]
+                else:
+                    self.logger.warning(
+                        f"Main metric name '{self.main_metric.fullname}' does not "
+                        f"match the one in the checkpoint '{main_metric_name}'. ")
             self.logger.info(f"Resume training from epoch {self.start_epoch}...")
         elif ckpt_path or self.cfg.model.weights_path:
             self.checkpoint_saver.load(
@@ -219,20 +224,21 @@ class DefaultTrainer:
                 for k, v in m.get_values_to_write(metrics_data[m.name]):
                     self.writer.add_scalar(f"valid/{k}", v, epoch)
 
-            main_metric_value = self.main_metric.get_value(metrics_data[self.main_metric.name])
+            main_metric_value = self.main_metric.get_main_value(metrics_data[self.main_metric.name])
             if main_metric_value > self.best_metric:
                 self.best_metric = main_metric_value
                 self.best_epoch = epoch
                 self.checkpoint_saver.save(
                     self.model, self.optimizer, epoch, metrics_data, "best",
-                    {self.main_metric.name: self.best_metric}, self.best_epoch)
+                    {self.main_metric.fullname: self.best_metric}, self.best_epoch)
+
+            self.checkpoint_saver.save(
+                self.model, self.optimizer, epoch, metrics_data, "final",
+                {self.main_metric.fullname: self.best_metric}, self.best_epoch)
 
             self.logger.info(
                 f"End of Epoch {epoch}, Total-Time (Train + Val): '{time.time() - start_time_epoch:.2f}' "
-                f"Best {self.main_metric.name} {self.best_metric:.4f} @ epoch '{self.best_epoch}'."
+                f"Best {self.main_metric.fullname} {self.best_metric:.4f} @ epoch '{self.best_epoch}'."
             )
-            self.checkpoint_saver.save(
-                self.model, self.optimizer, epoch, metrics_data, "final",
-                {self.main_metric.name: self.best_metric}, self.best_epoch)
 
             self.logger.info("-" * 40)

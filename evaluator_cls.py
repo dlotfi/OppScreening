@@ -25,12 +25,13 @@ class Evaluator(DefaultEvaluator):
     def build_metrics(cls, cfg):
         category_names = get_shenzhen_categories(cfg.dataset.categories, cfg.eval.binary_category)
         return [
-            AUROCMetric(name="AUROC", category_names=category_names),
-            ConfMatMetric(name="ConfMat", category_names=category_names,
-                          metric_name=["accuracy", "f1_score", "precision", "recall"]),
+            # Using patch-level f1-score macro average as main metric (for model selection)
+            ConfMatMetric(name="Patch_ConfMat", category_names=category_names, value_avg="macro",
+                          metric_name=["f1_score", "precision", "recall", "accuracy"]),
             AUROCMetric(name="Patch_AUROC", category_names=category_names),
-            ConfMatMetric(name="Patch_ConfMat", category_names=category_names,
-                          metric_name=["accuracy", "f1_score", "precision", "recall"]),
+            ConfMatMetric(name="ConfMat", category_names=category_names,
+                          metric_name=["f1_score", "precision", "recall", "accuracy"]),
+            AUROCMetric(name="AUROC", category_names=category_names),
         ]
 
     def _get_patch_label(self, inputs, labels):

@@ -25,8 +25,12 @@ class MetricBase(ABC):
     def accumulate(self, y_pred, y, **kwargs):
         raise NotImplementedError
 
-    def get_value(self, metric_data):
+    def get_main_value(self, metric_data):
         return metric_data
+
+    @property
+    def fullname(self):
+        return self.name
 
     def format_for_log(self, metric_data, postfix=""):
         return f"{self.name}{postfix}: {metric_data}:.4f"
@@ -53,19 +57,24 @@ class CumulativeMetricWrapper(MetricBase):
 
 class CumulativeMetricUnreducedWrapper(CumulativeMetricWrapper, ABC):
     def __init__(self, metric: CumulativeIterationMetric, name: str,
-                 category_names: Sequence[str], average: Average = Average.MICRO,
+                 category_names: Sequence[str], value_avg: Average | str = Average.MICRO,
                  require_binarized_pred: bool = True):
         self.category_names = category_names
-        assert average in [Average.MACRO, Average.MICRO], "Only macro and micro averaging are supported."
-        self.average = average
+        assert value_avg in [Average.MACRO, Average.MICRO], \
+            "Only macro and micro averaging are supported for value_avg."
+        self.value_avg = value_avg
         super().__init__(metric, name, require_binarized_pred)
 
     @abstractmethod
     def aggregate(self):
         raise NotImplementedError
 
-    def get_value(self, metric_data):
-        return metric_data[self.average]
+    def get_main_value(self, metric_data):
+        return metric_data[self.value_avg]
+
+    @property
+    def fullname(self):
+        return f"{self.name}_{self.value_avg.capitalize()}_Avg"
 
     def format_for_log(self, metric_data, postfix=""):
         assert all(key in metric_data for key in [Average.MICRO, Average.MACRO, Average.NONE]), \
@@ -93,10 +102,11 @@ class CumulativeMetricUnreducedWrapper(CumulativeMetricWrapper, ABC):
 
 
 class AUROCMetric(CumulativeMetricUnreducedWrapper):
-    def __init__(self, name: str, category_names: Sequence[str], average: Average = Average.MICRO):
+    def __init__(self, name: str, category_names: Sequence[str],
+                 value_avg: Average | str = Average.MICRO):
         super().__init__(ROCAUCMetric(),
                          name=name, category_names=category_names,
-                         average=average, require_binarized_pred=False)
+                         value_avg=value_avg, require_binarized_pred=False)
 
     def aggregate(self):
         micro = self.metric.aggregate(average=Average.MICRO)
@@ -113,13 +123,19 @@ class AUROCMetric(CumulativeMetricUnreducedWrapper):
 class ConfMatMetric(CumulativeMetricUnreducedWrapper):
     def __init__(self, name: str, category_names: Sequence[str],
                  metric_name: Sequence[str] | str = "accuracy",
-                 average: Average = Average.MICRO):
+                 value_avg: Average | str = Average.MICRO):
         super().__init__(ConfusionMatrixMetric(metric_name=metric_name, reduction=MetricReduction.NONE),
                          name=name, category_names=category_names,
-                         average=average, require_binarized_pred=True)
+                         value_avg=value_avg, require_binarized_pred=True)
 
-    def get_value(self, metric_data):
-        return metric_data[0][self.average]  # first metric
+    def get_main_value(self, metric_data):
+        first_metric = metric_data[0]
+        return first_metric[self.value_avg]
+
+    @property
+    def fullname(self):
+        first_metric_name = self.metric.metric_name[0]
+        return f"{self.name}_{first_metric_name.capitalize()}_{self.value_avg.capitalize()}_Avg"
 
     def aggregate(self):
         micro = self.metric.aggregate(reduction=MetricReduction.SUM)
