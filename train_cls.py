@@ -30,7 +30,7 @@ class Trainer(DefaultTrainer):
     @classmethod
     def build_evaluator(cls, cfg, debug, logger, seed, device, model, metrics):
         eval_loader = cls.build_eval_loader(cfg, logger, debug)
-        return Evaluator(cfg, debug, logger=logger, seed=seed, device=device,
+        return Evaluator(cfg, debug, output_results=False, logger=logger, seed=seed, device=device,
                          eval_loader=eval_loader, model=model, metrics=metrics)
 
     @classmethod
@@ -63,9 +63,9 @@ def main(args):
     cfg = load_config(args.config_file, args.opts)
 
     if args.eval_only:
-        evaluator = Evaluator(cfg, args.debug, ckpt_path=args.ckpt_path)
+        evaluator = Evaluator(cfg, args.debug, output_results=True, ckpt_path=args.ckpt_path)
         evaluator.logger.log_params(cfg, args)
-        evaluator.evaluate(log_results=True)
+        evaluator.evaluate()
         return
 
     trainer = Trainer(cfg, args.debug)

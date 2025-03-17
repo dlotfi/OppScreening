@@ -105,7 +105,7 @@ class DefaultTrainer:
     @classmethod
     def build_evaluator(cls, cfg, debug, logger, seed, device, model, metrics):
         eval_loader = cls.build_eval_loader(cfg, logger, debug)
-        return DefaultEvaluator(cfg, debug, logger=logger, seed=seed, device=device,
+        return DefaultEvaluator(cfg, debug, output_results=False, logger=logger, seed=seed, device=device,
                                 eval_loader=eval_loader, model=model, metrics=metrics)
 
     def resume_or_load(self, ckpt_path=None, resume=False):

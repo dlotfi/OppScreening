@@ -13,8 +13,8 @@ from utils import sliding_patch_inference, get_filename_from_meta
 
 
 class Evaluator(DefaultEvaluator):
-    def __init__(self, cfg, debug, **kwargs):
-        super().__init__(cfg, debug, **kwargs)
+    def __init__(self, cfg, debug: bool, output_results: bool, **kwargs):
+        super().__init__(cfg, debug, output_results, **kwargs)
         self.patch_aggregator = PatchAggregator(cfg.eval.patch_aggregator)
 
     @classmethod
@@ -173,5 +173,5 @@ class Evaluator(DefaultEvaluator):
                         metric.accumulate(volume_preds, labels)
                     else:
                         metric.accumulate(volume_probs, labels)
-
-        self._save_batch_results(batch_data, patch_labels, patch_probs, volume_probs)
+        if self.output_results:
+            self._save_batch_results(batch_data, patch_labels, patch_probs, volume_probs)

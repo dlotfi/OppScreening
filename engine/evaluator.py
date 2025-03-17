@@ -14,9 +14,10 @@ from .metric import MetricBase, CumulativeMetricWrapper
 
 
 class DefaultEvaluator:
-    def __init__(self, cfg, debug, **kwargs):
+    def __init__(self, cfg, debug: bool, output_results: bool, **kwargs):
         self.cfg = cfg
         self.debug = debug
+        self.output_results = output_results
         # Populate all the attributes with the provided kwargs
         for key, value in kwargs.items():
             setattr(self, key, value)
@@ -81,7 +82,7 @@ class DefaultEvaluator:
                 metric.accumulate(prediction, labels)
 
     @torch.no_grad()
-    def evaluate(self, log_results=False):
+    def evaluate(self):
         self.logger.info(f"Start Evaluation ...")
         self.model.eval()
         start = time.time()
@@ -93,7 +94,7 @@ class DefaultEvaluator:
             metric.reset()
 
         eval_time = time.time() - start
-        if log_results:
+        if self.output_results:
             # --------- logging evaluation result ----------
             metrics_str = "\n".join(m.format_for_log(metrics_data[m.name]) for m in self.metrics)
             self.logger.info(
