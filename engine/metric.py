@@ -138,8 +138,11 @@ class ConfMatMetric(CumulativeMetricUnreducedWrapper):
         return f"{self.name}_{first_metric_name.capitalize()}_{self.value_avg.capitalize()}_Avg"
 
     def aggregate(self):
+        # Sums over the TP, FP, TN, FN values of all samples and all classes, and then computes the metrics.
         micro = self.metric.aggregate(reduction=MetricReduction.SUM)
+        # Sums over the TP, FP, TN, FN values of all samples for each class separately, and then computes the metrics.
         per_category = self.metric.aggregate(reduction=MetricReduction.SUM_BATCH)
+        # Averages over computed metrics of all categories, ignoring NaNs.
         macro = [cat_metric.nanmean() for cat_metric in per_category]
         num_metrics = len(self.metric.metric_name)
         return [{
