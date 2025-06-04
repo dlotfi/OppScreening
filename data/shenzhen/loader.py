@@ -1,5 +1,5 @@
 import os
-from typing import List, Callable
+from abc import ABC
 
 import pandas as pd
 import torch
@@ -13,86 +13,104 @@ from data.shenzhen.transforms import MultiLabelToBinaryMaskd, FgBgThresholdToInd
 from data.transforms import DefaultInitTransformsd, DefaultFinalTransformsd, RandomPatchd, SafeSaveImaged, RenameItemsd
 
 
-def _read_data_list(data_dir: str, metadata_path: str, split: str, image_postfix: str,
-                    category_id_mapper: Callable[[str], int], crop_roi: bool) -> List:
-    data_df = pd.read_csv(metadata_path, dtype={"ROIs": "string"})
-    data_df["ROIs"] = data_df["ROIs"].apply(lambda x: "" if pd.isna(x) else x)
-    ct_dir = os.path.join(data_dir, "CTs")
-    roi_dir = os.path.join(data_dir, "ROIs")
-    crop_roi_dir = os.path.join(data_dir, "Crop_ROIs")
-    image_postfix = image_postfix or ""
+class ShenzhenBaseDataLoader(PartitionedDataLoader, ABC):
+    def __init__(self, cfg, logger, seed, debug, keep_meta, split):
+        self.split = split
+        self.keep_meta = keep_meta
+        split_config = cfg.train if split == "TRAIN" else cfg.eval
+        self.category_names = ["Normal", "Abnormal"] \
+            if split_config.binary_category else cfg.dataset.categories
+        super().__init__(
+            cfg=cfg,
+            split_config=split_config,
+            seed=seed,
+            logger=logger,
+            shuffle=(split == "TRAIN"),
+            debug=debug
+        )
 
-    data = []
-    for _, row in data_df.iterrows():
-        if split != row["Split"]:
-            continue
-        assert row["ROIs"] or row["Category"] == "Normal", \
-            f"ROIs not found for {row['ExaminationNo']}"
-        data_item = {
-            "image": f'{ct_dir}/{row["ExaminationNo"]}{image_postfix}.nii.gz',
-            "roi_a": f'{roi_dir}/{row["ExaminationNo"]}A.nii.gz' if "A" in row["ROIs"] else None,
-            "roi_p": f'{roi_dir}/{row["ExaminationNo"]}P.nii.gz' if "P" in row["ROIs"] else None,
-            "roi_d": f'{roi_dir}/{row["ExaminationNo"]}D.nii.gz' if "D" in row["ROIs"] else None,
-            "valid_rois": [phase in row["ROIs"] for phase in ("A", "P", "D")],
-            "category": category_id_mapper(row["Category"]),
-            "crop_roi": f'{crop_roi_dir}/{row["ExaminationNo"]}{image_postfix}.nii.gz' if crop_roi else None,
-        }
-        data.append(data_item)
-    return data
+    def _read_data_list(self):
+        data_dir = self.cfg.dataset.data_dir
+        metadata_path = self.cfg.dataset.metadata_path
+        data_df = pd.read_csv(metadata_path, dtype={"ROIs": "string"})
+        data_df["ROIs"] = data_df["ROIs"].apply(lambda x: "" if pd.isna(x) else x)
+        ct_dir = os.path.join(data_dir, "CTs")
+        roi_dir = os.path.join(data_dir, "ROIs")
+        crop_roi_dir = os.path.join(data_dir, "Crop_ROIs")
+        image_postfix = self.cfg.dataset.image_postfix or ""
+        categories = self.cfg.dataset.categories
+        crop_roi = self.cfg.preprocess.crop_roi
+        binary_category = self.split_config.binary_category
+
+        data = []
+        for _, row in data_df.iterrows():
+            if self.split != row["Split"]:
+                continue
+            assert row["ROIs"] or row["Category"] == "Normal", \
+                f"ROIs not found for {row['ExaminationNo']}"
+            data_item = {
+                "image": f'{ct_dir}/{row["ExaminationNo"]}{image_postfix}.nii.gz',
+                "roi_a": f'{roi_dir}/{row["ExaminationNo"]}A.nii.gz' if "A" in row["ROIs"] else None,
+                "roi_p": f'{roi_dir}/{row["ExaminationNo"]}P.nii.gz' if "P" in row["ROIs"] else None,
+                "roi_d": f'{roi_dir}/{row["ExaminationNo"]}D.nii.gz' if "D" in row["ROIs"] else None,
+                "valid_rois": [phase in row["ROIs"] for phase in ("A", "P", "D")],
+                "category": categories.index(row["Category"])
+                    if not binary_category else int(categories.index(row["Category"]) > 0),
+                "crop_roi": f'{crop_roi_dir}/{row["ExaminationNo"]}{image_postfix}.nii.gz' if crop_roi else None,
+            }
+            data.append(data_item)
+        self._log_category_stats(data, self.category_names, self.logger)
+        return data
+
+    @classmethod
+    def _log_category_stats(cls, data_list, category_names, logger):
+        category_stats = {category: 0 for category in category_names}
+        for data_item in data_list:
+            category_stats[category_names[data_item["category"]]] += 1
+        logger.info(f"Category Stats (" +
+                    ", ".join(f"{category}: {count}" for category, count in category_stats.items()) +
+                    ")")
+        return category_stats
+
+    @classmethod
+    def _add_default_mask(cls, data, missing_keys):
+        for key in missing_keys:
+            if key.startswith("roi_"):
+                image = data["image"]
+                meta = {MetaKeys.ORIGINAL_CHANNEL_DIM: float('nan')}
+                data[key] = MetaTensor(torch.zeros_like(image), affine=image.affine, meta=meta)
+            else:
+                raise ValueError(f"{key} is missing")
 
 
-def _log_category_stats(data_list, category_names, logger):
-    category_stats = {category: 0 for category in category_names}
-    for data_item in data_list:
-        category_stats[category_names[data_item["category"]]] += 1
-    logger.info(f"Category Stats (" +
-                ", ".join(f"{category}: {count}" for category, count in category_stats.items()) +
-                ")")
-    return category_stats
-
-
-def _add_default_mask(data, missing_keys):
-    for key in missing_keys:
-        if key.startswith("roi_"):
-            image = data["image"]
-            meta = {MetaKeys.ORIGINAL_CHANNEL_DIM: float('nan')}
-            data[key] = MetaTensor(torch.zeros_like(image), affine=image.affine, meta=meta)
-        else:
-            raise ValueError(f"{key} is missing")
-
-
-def get_shenzhen_categories(categories, binary_category):
-    return ["Normal", "Abnormal"] if binary_category else categories
-
-
-class ShenzhenTrainDataLoader(PartitionedDataLoader):
+class ShenzhenTrainDataLoader(ShenzhenBaseDataLoader):
     def __init__(self, cfg, logger, seed, debug=False):
-        self.data_dir = cfg.dataset.data_dir
-        self.metadata_path = cfg.dataset.metadata_path
-        self.binary_category = cfg.train.binary_category
-        self.category_names = get_shenzhen_categories(cfg.dataset.categories, self.binary_category)
-        roi_keys = ['roi_a', 'roi_p', 'roi_d'] + (['crop_roi'] if cfg.preprocess.crop_roi else [])
-        keys = ['image', 'mask'] + (roi_keys if debug else [])
+        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split="TRAIN")
+
+    def _get_transforms(self):
+        roi_keys = ['roi_a', 'roi_p', 'roi_d'] + (['crop_roi'] if self.cfg.preprocess.crop_roi else [])
+        keys = ['image', 'mask'] + (roi_keys if self.debug else [])
         interpolation_mode = ['bilinear'] + ['nearest'] * (len(keys) - 1)
+        
         transforms = [
             DefaultInitTransformsd(
                 keys=['image'] + roi_keys,
                 label_keys=roi_keys,
-                spacing=cfg.preprocess.spacing,
-                orientation=cfg.preprocess.orientation,
-                missing_keys_handler=_add_default_mask,
+                spacing=self.cfg.preprocess.spacing,
+                orientation=self.cfg.preprocess.orientation,
+                missing_keys_handler=self._add_default_mask,
                 resample_labels_to_match_images=True,
-                image_only=not debug,
-                intensity_range=cfg.preprocess.intensity_range,
-                zscore_normalize=cfg.preprocess.zscore_normalize,
+                image_only=not self.debug,
+                intensity_range=self.cfg.preprocess.intensity_range,
+                zscore_normalize=self.cfg.preprocess.zscore_normalize,
                 # log_stats=logger.name if debug else False
             ),
             # DEBUGGING: Log image shape and path after loading
             mt.DataStatsd(
-                keys='image', name=logger.name, prefix='Loaded Image',
+                keys='image', name=self.logger.name, prefix='Loaded Image',
                 additional_info=lambda x: get_filename_from_meta(x.meta),
                 data_type=False, data_shape=True, value_range=False, data_value=False,
-            ) if debug else None,
+            ) if self.debug else None,
             # Ensemble ROIs into a single mask
             MultiLabelToBinaryMaskd(
                 keys=['roi_a', 'roi_p', 'roi_d'],
@@ -104,23 +122,50 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
             mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
             # DEBUGGING: Log image shape after cropping the foreground
             mt.DataStatsd(
-                keys='image', name=logger.name, prefix='Cropped Foreground Image',
+                keys='image', name=self.logger.name, prefix='Cropped Foreground Image',
                 data_type=False, data_shape=True, value_range=False, data_value=False,
-            ) if debug else None,
+            ) if self.debug else None,
             # Crop the ROI (Pancreas and its surrounding area) if provided
             mt.CropForegroundd(
-                keys=keys, source_key='crop_roi', margin=cfg.preprocess.crop_roi_margin or 0, allow_smaller=True
-            ) if cfg.preprocess.crop_roi else None,
+                keys=keys, source_key='crop_roi',
+                margin=self.cfg.preprocess.crop_roi_margin or 0,
+                allow_smaller=True
+            ) if self.cfg.preprocess.crop_roi else None,
             # DEBUGGING: Log image shape after cropping ROI
             mt.DataStatsd(
-                keys='image', name=logger.name, prefix='Cropped ROI Image',
+                keys='image', name=self.logger.name, prefix='Cropped ROI Image',
                 data_type=False, data_shape=True, value_range=False, data_value=False,
-            ) if cfg.preprocess.crop_roi and debug else None,
+            ) if self.cfg.preprocess.crop_roi and self.debug else None,
             # Delete unused keys to save memory
-            mt.DeleteItemsd(keys=roi_keys) if not debug else None,
-            # Spatial augmentations that may add padding to the image or move part of the image out of the fov,
-            # so better to be applied before random patch sampling.
-            # Although having random transforms before FgBgThresholdToIndicesd, makes the caching less efficient.
+            mt.DeleteItemsd(keys=roi_keys) if not self.debug else None,
+            # Find positions having the criteria as foreground and background
+            FgBgThresholdToIndicesd(
+                keys='mask',
+                image_key='image',
+                fg_postfix='_fg_indices',
+                bg_postfix='_bg_indices',
+                crop_size=self.cfg.train.patch_size,
+                fg_threshold=self.cfg.train.patch_fg_threshold,
+                bg_threshold=0.0
+            ),
+            # DEBUGGING: Log the foreground and background indices shapes
+            mt.DataStatsd(
+                keys=['mask_fg_indices', 'mask_bg_indices'], name=self.logger.name,
+                prefix=['Foreground Indices', 'Background Indices'],
+                data_type=False, data_shape=True, value_range=False, data_value=False
+            ) if self.debug else None,
+            # Random patch sampling
+            RandomPatchd(
+                keys=keys,
+                image_key='image',
+                # mask_key='mask',
+                patch_size=self.cfg.train.patch_size,
+                patch_per_sample=self.cfg.train.patch_per_sample,
+                patch_fg_num=self.cfg.train.patch_fg_num,
+                fg_indices_key='mask_fg_indices',
+                bg_indices_key='mask_bg_indices'
+            ),
+            # Spatial Augmentations
             mt.RandAffined(
                 keys=keys,
                 rotate_range=(0.1, 0.1, 0.1),  # rotate each axis ±0.1 radians
@@ -130,36 +175,9 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
                 padding_mode="border",
                 prob=0.5,  # single probability for all affine transformations
             ),
-            # mt.RandGridDistortiond(keys=keys, mode=interpolation_mode, distort_limit=0.02, prob=0.5),  # Computationally expensive
-            # Find positions having the criteria as foreground and background
-            FgBgThresholdToIndicesd(
-                keys='mask',
-                image_key='image',
-                fg_postfix='_fg_indices',
-                bg_postfix='_bg_indices',
-                crop_size=cfg.train.patch_size,
-                fg_threshold=cfg.train.patch_fg_threshold,
-                bg_threshold=0.0
-            ),
-            # DEBUGGING: Log the foreground and background indices shapes
-            mt.DataStatsd(
-                keys=['mask_fg_indices', 'mask_bg_indices'], name=logger.name,
-                prefix=['Foreground Indices', 'Background Indices'],
-                data_type=False, data_shape=True, value_range=False, data_value=False
-            ) if debug else None,
-            # Random patch sampling
-            RandomPatchd(
-                keys=keys,
-                image_key='image',
-                # mask_key='mask',
-                patch_size=cfg.train.patch_size,
-                patch_per_sample=cfg.train.patch_per_sample,
-                patch_fg_num=cfg.train.patch_fg_num,
-                fg_indices_key='mask_fg_indices',
-                bg_indices_key='mask_bg_indices'
-            ),
-            # Spatial and intensity augmentations that can be applied to patches, without any side effects
+            # mt.RandGridDistortiond(keys=keys, mode=interpolation_mode, distort_limit=0.02, prob=0.5),
             mt.RandFlipd(keys=keys, spatial_axis=[0, 1, 2], prob=0.5),
+            # Intensity Augmentations
             mt.RandAdjustContrastd(keys='image', gamma=(0.7, 1.5), prob=0.5),
             mt.RandShiftIntensityd(keys='image', offsets=0.05, prob=0.5),
             # mt.RandHistogramShiftd(keys='image', num_control_points=(3, 5), prob=0.5),
@@ -169,68 +187,48 @@ class ShenzhenTrainDataLoader(PartitionedDataLoader):
             # DEBUGGING: Save the images and masks for debugging purposes
             SafeSaveImaged(
                 keys=keys,
-                output_dir=os.path.join(cfg.run_dir, "train_saved_samples"),
+                output_dir=os.path.join(self.cfg.run_dir, "train_saved_samples"),
                 add_key_suffix=True
-            ) if debug else None,
+            ) if self.debug else None,
             # Create a global label for each patch based on the mask
             BinaryMaskToGlobalLabeld(
                 keys='mask',
                 output_postfix='_label',
-                threshold=cfg.train.patch_fg_threshold,
+                threshold=self.cfg.train.patch_fg_threshold,
                 category_key='category'
             ),
             RenameItemsd(mappings={'mask_label': 'label'}),
-            DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not debug)
+            DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not self.debug)
         ]
-        data_list = _read_data_list(
-            data_dir=self.data_dir,
-            metadata_path=self.metadata_path,
-            split="TRAIN",
-            category_id_mapper=lambda cat_name:
-                cfg.dataset.categories.index(cat_name) if not self.binary_category else
-                int(cfg.dataset.categories.index(cat_name) > 0),
-            image_postfix=cfg.dataset.image_postfix,
-            crop_roi=cfg.preprocess.crop_roi
-        )
-        _log_category_stats(data_list, self.category_names, logger)
-        super().__init__(
-            cfg.train, 
-            data_list=data_list,
-            transforms=transforms,
-            seed=seed,
-            logger=logger,
-            shuffle=True,
-            debug=debug
-        )
+        return transforms
 
 
-class ShenzhenEvalDataLoader(PartitionedDataLoader):
+class ShenzhenEvalDataLoader(ShenzhenBaseDataLoader):
     def __init__(self, cfg, logger, debug=False, keep_meta=False, split="TEST"):
-        self.data_dir = cfg.dataset.data_dir
-        self.metadata_path = cfg.dataset.metadata_path
-        self.binary_category = cfg.eval.binary_category
-        self.category_names = get_shenzhen_categories(cfg.dataset.categories, self.binary_category)
-        roi_keys = ['roi_a', 'roi_p', 'roi_d'] + (['crop_roi'] if cfg.preprocess.crop_roi else [])
-        keys = ['image', 'mask'] + (roi_keys if debug else [])
+        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=split)
+
+    def _get_transforms(self):
+        roi_keys = ['roi_a', 'roi_p', 'roi_d'] + (['crop_roi'] if self.cfg.preprocess.crop_roi else [])
+        keys = ['image', 'mask'] + (roi_keys if self.debug else [])
         transforms = [
             DefaultInitTransformsd(
                 keys=['image'] + roi_keys,
                 label_keys=roi_keys,
-                spacing=cfg.preprocess.spacing,
-                orientation=cfg.preprocess.orientation,
-                missing_keys_handler=_add_default_mask,
+                spacing=self.cfg.preprocess.spacing,
+                orientation=self.cfg.preprocess.orientation,
+                missing_keys_handler=self._add_default_mask,
                 resample_labels_to_match_images=True,
-                image_only=not (debug or keep_meta),
-                intensity_range=cfg.preprocess.intensity_range,
-                zscore_normalize=cfg.preprocess.zscore_normalize,
-                log_stats=logger.name if debug else False
+                image_only=not (self.debug or self.keep_meta),
+                intensity_range=self.cfg.preprocess.intensity_range,
+                zscore_normalize=self.cfg.preprocess.zscore_normalize,
+                log_stats=self.logger.name if self.debug else False
             ),
             # DEBUGGING: Log image shape and path after loading
             mt.DataStatsd(
-                keys='image', name=logger.name, prefix='Loaded Image',
+                keys='image', name=self.logger.name, prefix='Loaded Image',
                 additional_info=lambda x: get_filename_from_meta(x.meta),
                 data_type=False, data_shape=True, value_range=False, data_value=False,
-            ) if debug else None,
+            ) if self.debug else None,
             # Ensemble ROIs into a single mask
             MultiLabelToBinaryMaskd(
                 keys=['roi_a', 'roi_p', 'roi_d'],
@@ -242,42 +240,23 @@ class ShenzhenEvalDataLoader(PartitionedDataLoader):
             mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
             # Crop the ROI (Pancreas and its surrounding area) if provided
             mt.CropForegroundd(
-                keys=keys, source_key='crop_roi', margin=cfg.preprocess.crop_roi_margin or 0, allow_smaller=True
-            ) if cfg.preprocess.crop_roi else None,
+                keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True
+            ) if self.cfg.preprocess.crop_roi else None,
             # Delete unused keys to save memory
-            mt.DeleteItemsd(keys=roi_keys) if not debug else None,
+            mt.DeleteItemsd(keys=roi_keys) if not self.debug else None,
             # DEBUGGING: Save images and masks for debugging purposes
             SafeSaveImaged(
                 keys=keys,
-                output_dir=os.path.join(cfg.run_dir, "eval_saved_samples"),
+                output_dir=os.path.join(self.cfg.run_dir, "eval_saved_samples"),
                 add_key_suffix=True
-            ) if debug else None,
+            ) if self.debug else None,
             RenameItemsd(mappings={'category': 'label'}),
-            DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not debug)
+            DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not self.debug)
         ]
-        data_list = _read_data_list(
-            data_dir=self.data_dir,
-            metadata_path=self.metadata_path,
-            split=split,
-            category_id_mapper=lambda cat_name:
-                cfg.dataset.categories.index(cat_name) if not self.binary_category else
-                int(cfg.dataset.categories.index(cat_name) > 0),
-            image_postfix=cfg.dataset.image_postfix,
-            crop_roi=cfg.preprocess.crop_roi
-        )
-        _log_category_stats(data_list, self.category_names, logger)
-        super().__init__(
-            cfg.eval,
-            data_list=data_list,
-            transforms=transforms,
-            seed=0,
-            logger=logger,
-            shuffle=False,
-            debug=debug
-        )
+        return transforms
 
 
-if __name__ == "__main__":
+def test_ShenzhenDataLoader():
     from utils import setup_logger, TraceObjectsOnly, DefaultEasyDict
     from monai.utils import WorkflowProfiler
     import torch.multiprocessing as mp
@@ -327,3 +306,7 @@ if __name__ == "__main__":
     with WorkflowProfiler(TraceObjectsOnly(eval_loader.transforms)) as wp:
         for _ in eval_loader:
             print(wp.get_times_summary_pd().to_string())
+
+
+if __name__ == "__main__":
+    test_ShenzhenDataLoader()

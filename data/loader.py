@@ -1,4 +1,5 @@
 import os
+from abc import abstractmethod, ABC
 from typing import List
 
 import monai.transforms as mt
@@ -9,29 +10,32 @@ from utils import get_rank, get_world_size
 from .transforms import DefaultInitTransformsd, DefaultFinalTransformsd, RandomPatchd, SafeSaveImaged
 
 
-class PartitionedDataLoader(DataLoader):
-    def __init__(self, cfg, data_list: List,
-                 transforms: List[mt.Transform],
-                 seed, logger, shuffle: bool, debug: bool):
+class PartitionedDataLoader(DataLoader, ABC):
+    def __init__(self, cfg, split_config, seed, logger, shuffle: bool, debug: bool):
         self.cfg = cfg
+        self.split_config = split_config
         self.logger = logger
         self.debug = debug
-        self.transforms = [t for t in transforms if t is not None]
-        data_partition = self.get_data_partition_for_current_process(data_list, shuffle, seed, False)
-        if self.cfg.batch_size is None:
-            self.cfg.batch_size = get_world_size()
-        batch_size = self.cfg.batch_size // get_world_size()
+        # Get transforms from child class implementation
+        self.transforms = self._get_transforms()
+        self.transforms = [t for t in self.transforms if t is not None]
+        data_list = self._read_data_list()
+        data_partition = self._get_data_partition_for_current_process(
+            data_list, shuffle, seed, False)
+        if split_config.batch_size is None:
+            split_config.batch_size = get_world_size()
+        batch_size = split_config.batch_size // get_world_size()
         compose_transform = mt.Compose(
             self.transforms,
             # log_stats=logger.name if debug else False,
             lazy=False  # make sure transforms are not applied lazily, as it causes issues
         )
-        if self.cfg.cache_rate:
+        if split_config.cache_rate:
             dataset = CacheDataset(
                 data_partition,
                 transform=compose_transform,
-                cache_rate=self.cfg.cache_rate,
-                num_workers=self.cfg.num_workers,
+                cache_rate=split_config.cache_rate,
+                num_workers=split_config.num_workers,
             )
         else:
             dataset = Dataset(data_partition, transform=compose_transform)
@@ -42,12 +46,12 @@ class PartitionedDataLoader(DataLoader):
             dataset=dataset,
             batch_size=batch_size,
             shuffle=shuffle,
-            num_workers=self.cfg.num_workers,
+            num_workers=split_config.num_workers,
             pin_memory=False
         )
 
     @classmethod
-    def get_data_partition_for_current_process(cls, data_list, shuffle, seed, even_divisible):
+    def _get_data_partition_for_current_process(cls, data_list, shuffle, seed, even_divisible):
         return partition_dataset(
             data=data_list,
             num_partitions=get_world_size(),
@@ -57,92 +61,98 @@ class PartitionedDataLoader(DataLoader):
             even_divisible=even_divisible
         )[get_rank()]
 
+    @abstractmethod
+    def _get_transforms(self) -> List:
+        raise NotImplementedError("Subclasses must implement this method")
 
-class TrainPartitionedDataLoader(PartitionedDataLoader):
-    def __init__(self, cfg, logger, seed, debug=False):
-        self.data_dir = cfg.dataset.data_dir
-        self.metadata_path = cfg.dataset.metadata_path
+    @abstractmethod
+    def _read_data_list(self) -> List:
+        raise NotImplementedError("Subclasses must implement this method")
+
+
+class GenericBaseDataLoader(PartitionedDataLoader, ABC):
+    def __init__(self, cfg, logger, seed, debug, split):
+        self.split = split
         self.eval_fold = cfg.eval.fold
-        self.keys = ['image', 'label']
-        transforms = [
-            DefaultInitTransformsd(
-                keys=self.keys,
-                label_keys='label',
-                spacing=cfg.preprocess.spacing,
-                orientation=cfg.preprocess.orientation,
-                image_only=not debug,
-                log_stats=logger.name if debug else False
-            ),
-            RandomPatchd(
-                keys=self.keys,
-                image_key='image',
-                mask_key='label',
-                patch_size=cfg.train.patch_size,
-                patch_per_sample=cfg.train.patch_per_sample,
-                patch_fg_num=cfg.train.patch_fg_num,
-            ),
-            SafeSaveImaged(
-                keys=self.keys,
-                output_dir=os.path.join(cfg.run_dir, f"train_saved_samples")
-            ) if debug else None,
-            DefaultFinalTransformsd(keys=self.keys, cleanup_keys=not debug)
-        ]
-        data_list = _read_data_list(
-            self.data_dir, self.metadata_path, self.eval_fold, "TRAIN")
+        split_config = cfg.train if split == "TRAIN" else cfg.eval
+        self.category_names = cfg.dataset.categories
         super().__init__(
-            cfg.train,
-            data_list=data_list,
-            transforms=transforms,
+            cfg=cfg,
+            split_config=split_config,
+            data_list=self._read_data_list(),
             seed=seed,
             logger=logger,
-            shuffle=True,
+            shuffle=(split == "TRAIN"),
             debug=debug
         )
 
+    def _read_data_list(self):
+        data_dir = self.cfg.dataset.data_dir
+        metadata_path = self.cfg.dataset.metadata_path
+        data_df = pd.read_csv(metadata_path)
+        data_df = data_df[data_df['fold'] != self.eval_fold] if self.split == "TRAIN" else \
+            data_df[data_df['fold'] == self.eval_fold]
+        data = [
+            {
+                "image": os.path.join(data_dir, "image", image_info["filename"]),
+                "label": os.path.join(data_dir, "label", image_info["filename"]),
+            }
+            for _, image_info in data_df.iterrows()
+        ]
+        return data
 
-class EvalPartitionedDataLoader(PartitionedDataLoader):
-    def __init__(self, cfg, logger, debug=False):
-        self.data_dir = cfg.dataset.data_dir
-        self.metadata_path = cfg.dataset.metadata_path
-        self.eval_fold = cfg.eval.fold
-        self.keys = ['image', 'label']
+
+class GenericTrainDataLoader(GenericBaseDataLoader):
+    def __init__(self, cfg, logger, seed, debug=False):
+        super().__init__(cfg, logger, seed, debug, split="TRAIN")
+
+    def _get_transforms(self):
+        keys = ['image', 'label']
         transforms = [
             DefaultInitTransformsd(
-                keys=self.keys,
+                keys=keys,
                 label_keys='label',
-                spacing=cfg.preprocess.spacing,
-                orientation=cfg.preprocess.orientation,
-                image_only=not debug,
-                log_stats=logger.name if debug else False
+                spacing=self.cfg.preprocess.spacing,
+                orientation=self.cfg.preprocess.orientation,
+                image_only=not self.debug,
+                log_stats=self.logger.name if self.debug else False
+            ),
+            RandomPatchd(
+                keys=keys,
+                image_key='image',
+                mask_key='label',
+                patch_size=self.cfg.train.patch_size,
+                patch_per_sample=self.cfg.train.patch_per_sample,
+                patch_fg_num=self.cfg.train.patch_fg_num,
             ),
             SafeSaveImaged(
-                keys=self.keys,
-                output_dir=os.path.join(cfg.run_dir, f"eval_saved_samples")
-            ) if debug else None,
-            DefaultFinalTransformsd(keys=self.keys, cleanup_keys=not debug)
+                keys=keys,
+                output_dir=os.path.join(self.cfg.run_dir, f"train_saved_samples")
+            ) if self.debug else None,
+            DefaultFinalTransformsd(keys=keys, cleanup_keys=not self.debug)
         ]
-        data_list = _read_data_list(
-            self.data_dir, self.metadata_path, self.eval_fold, "EVAL")
-        super().__init__(
-            cfg.eval,
-            data_list=data_list,
-            transforms=transforms,
-            seed=0,
-            logger=logger,
-            shuffle=False,
-            debug=debug
-        )
+        return transforms
 
 
-def _read_data_list(data_dir, metadata_path, eval_fold, split) -> List:
-    data_df = pd.read_csv(metadata_path)
-    data_df = data_df[data_df['fold'] != eval_fold] if split == "TRAIN" else \
-              data_df[data_df['fold'] == eval_fold]
-    data = [
-        {
-            "image": os.path.join(data_dir, "image", image_info["filename"]),
-            "label": os.path.join(data_dir, "label", image_info["filename"]),
-        }
-        for _, image_info in data_df.iterrows()
-    ]
-    return data
+class GenericEvalDataLoader(GenericBaseDataLoader):
+    def __init__(self, cfg, logger, debug=False, split="TEST"):
+        super().__init__(cfg, logger, seed=0, debug=debug, split=split)
+
+    def _get_transforms(self):
+        keys = ['image', 'label']
+        transforms = [
+            DefaultInitTransformsd(
+                keys=keys,
+                label_keys='label',
+                spacing=self.cfg.preprocess.spacing,
+                orientation=self.cfg.preprocess.orientation,
+                image_only=not self.debug,
+                log_stats=self.logger.name if self.debug else False
+            ),
+            SafeSaveImaged(
+                keys=keys,
+                output_dir=os.path.join(self.cfg.run_dir, f"eval_saved_samples")
+            ) if self.debug else None,
+            DefaultFinalTransformsd(keys=keys, cleanup_keys=not self.debug)
+        ]
+        return transforms

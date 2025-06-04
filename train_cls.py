@@ -2,7 +2,7 @@ import logging
 
 import torch
 
-from data import ShenzhenTrainDataLoader, ShenzhenEvalDataLoader, get_shenzhen_categories
+from data import get_eval_loader
 from engine import DefaultTrainer, default_argument_parser, launch
 from evaluator_cls import Evaluator
 from utils import load_config, setup_logger, average_stats
@@ -20,32 +20,22 @@ class Trainer(DefaultTrainer):
         return setup_logger(cfg.run_dir, name="Train", log_filter=log_filter)
 
     @classmethod
-    def build_train_loader(cls, cfg, logger, seed, debug):
-        return ShenzhenTrainDataLoader(cfg, logger, seed, debug)
-
-    @classmethod
     def build_eval_loader(cls, cfg, logger, debug):
-        return ShenzhenEvalDataLoader(cfg, logger, debug, split=cfg.eval.split)
+        return get_eval_loader(cfg, logger, debug, split=cfg.eval.split)
 
     @classmethod
-    def build_evaluator(cls, cfg, debug, logger, seed, device, model, metrics):
+    def build_evaluator(cls, cfg, debug, logger, seed, device, model):
         eval_loader = cls.build_eval_loader(cfg, logger, debug)
-        return Evaluator(cfg, debug, output_results=False, logger=logger, seed=seed, device=device,
-                         eval_loader=eval_loader, model=model, metrics=metrics)
-
-    @classmethod
-    def build_metrics(cls, cfg):
-        return Evaluator.build_metrics(cfg)
+        return Evaluator(cfg, debug, output_results=False, logger=logger, seed=seed,
+                         device=device, eval_loader=eval_loader, model=model)
 
     def get_train_batch_stats(self, batch_data):
         batch_stats = super().get_train_batch_stats(batch_data)
         labels = batch_data['label']
         label_counts = torch.bincount(labels, minlength=self.cfg.model.num_classes)
-        category_names = get_shenzhen_categories(
-            self.cfg.dataset.categories, self.cfg.train.binary_category)
         label_stats = {}
         for i, count in enumerate(label_counts):
-            label_stats[category_names[i]] = count.item()
+            label_stats[self.train_loader.category_names[i]] = count.item()
         batch_stats['label_stats'] = label_stats
         return batch_stats
 

@@ -5,7 +5,7 @@ from monai.metrics import LossMetric
 
 import torch
 
-from data import EvalPartitionedDataLoader
+from data import get_eval_loader
 from models import build_model, create_ddp_model
 from utils import get_torch_device, setup_logger, set_deterministic
 from .checkpoint import CheckpointSaver
@@ -42,7 +42,7 @@ class DefaultEvaluator:
             else:
                 raise ValueError("No checkpoint path provided")
         if not hasattr(self, "metrics"):
-            self.metrics = self.build_metrics(self.cfg)
+            self.metrics = self.build_metrics(self.cfg, self.eval_loader.category_names)
 
     @classmethod
     def build_logger(cls, cfg):
@@ -54,7 +54,7 @@ class DefaultEvaluator:
 
     @classmethod
     def build_eval_loader(cls, cfg, logger, debug):
-        return EvalPartitionedDataLoader(cfg, logger, debug)
+        return get_eval_loader(cfg, logger, debug)
 
     @classmethod
     def build_model(cls, cfg):
@@ -65,7 +65,7 @@ class DefaultEvaluator:
         return build_loss(cfg.loss)
 
     @classmethod
-    def build_metrics(cls, cfg) -> List[MetricBase]:
+    def build_metrics(cls, cfg, category_names: List[str]) -> List[MetricBase]:
         return [
             CumulativeMetricWrapper(LossMetric(cls.build_loss(cfg)), name="Loss")
         ]

@@ -6,7 +6,7 @@ import torch
 import torch.nn.functional as F
 from monai.transforms import SaveImaged, Transform
 
-from data import ShenzhenEvalDataLoader, get_shenzhen_categories
+from data import get_eval_loader
 from engine import DefaultEvaluator, AUROCMetric, ConfMatMetric
 from patch_aggregator import PatchAggregator
 from utils import sliding_patch_inference, get_filename_from_meta
@@ -19,11 +19,10 @@ class Evaluator(DefaultEvaluator):
 
     @classmethod
     def build_eval_loader(cls, cfg, logger, debug):
-        return ShenzhenEvalDataLoader(cfg, logger, debug, split="TEST", keep_meta=True)
+        return get_eval_loader(cfg, logger, debug, split="TEST", keep_meta=True)
 
     @classmethod
-    def build_metrics(cls, cfg):
-        category_names = get_shenzhen_categories(cfg.dataset.categories, cfg.eval.binary_category)
+    def build_metrics(cls, cfg, category_names):
         return [
             # Using patch-level f1-score macro average as main metric (for model selection)
             ConfMatMetric(name="Patch_ConfMat", category_names=category_names, value_avg="macro",
@@ -51,9 +50,6 @@ class Evaluator(DefaultEvaluator):
         return logits  # Shape: (B*b, N)
 
     def _save_batch_results(self, batch_data, patch_labels, patch_probs, volume_probs):
-        category_names = get_shenzhen_categories(
-            self.cfg.dataset.categories, self.cfg.eval.binary_category)
-
         def custom_name_formatter(metadict: dict, saver: Transform):
             subject = get_filename_from_meta(metadict)
             key_name = metadict["key"]
@@ -62,8 +58,9 @@ class Evaluator(DefaultEvaluator):
         output_dir = os.path.join(self.cfg.run_dir, "results")
         csv_path = os.path.join(output_dir, 'volume_preds.csv')
         num_classes = volume_probs.size(-1)
-        assert num_classes == len(category_names), \
-            f"Number of classes ({num_classes}) does not match number of category names ({len(category_names)})"
+        num_categories = len(self.eval_loader.category_names)
+        assert num_classes == num_categories, \
+            f"Number of classes ({num_classes}) does not match number of categories ({num_categories})"
 
         # Convert to regular Tensors (no embedded meta).
         patch_labels = torch.Tensor(patch_labels)
@@ -93,7 +90,7 @@ class Evaluator(DefaultEvaluator):
         for i in range(batch_size):
             meta_dict = dict(batch_data['image'][i].meta)
             sample_dict = {}
-            for c, cat_name in enumerate(category_names):
+            for c, cat_name in enumerate(self.eval_loader.category_names):
                 # Create a separate meta for each channel
                 label_meta = {**meta_dict, "key": f"{cat_name}_label"}
                 prob_meta = {**meta_dict, "key": f"{cat_name}_prob"}
@@ -105,7 +102,7 @@ class Evaluator(DefaultEvaluator):
             filename = os.path.basename(get_filename_from_meta(meta_dict))
             rows.append([filename] + volume_probs[i].tolist())
 
-        columns = ["File Name"] + category_names
+        columns = ["File Name"] + self.eval_loader.category_names
         pd.DataFrame(rows, columns=columns).to_csv(
             csv_path, index=False, mode='a', header=not os.path.exists(csv_path))
 

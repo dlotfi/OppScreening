@@ -1,17 +1,13 @@
 import time
-from typing import List
-
-from monai.metrics import LossMetric
 
 import torch
 
-from data import TrainPartitionedDataLoader, EvalPartitionedDataLoader
+from data import get_train_loader, get_eval_loader
 from models import build_model, create_ddp_model
 from utils import get_torch_device, setup_logger, set_deterministic, average_stats, TensorboardWriter
 from .checkpoint import CheckpointSaver
 from .evaluator import DefaultEvaluator
 from .losses import build_loss
-from .metric import MetricBase, CumulativeMetricWrapper
 from .optimizers import build_optimizer
 from .schedulers import build_scheduler
 
@@ -49,16 +45,16 @@ class DefaultTrainer:
             self.optimizer = self.build_optimizer(self.cfg, self.model)
         if not hasattr(self, "lr_scheduler"):
             self.lr_scheduler = self.build_scheduler(self.cfg, self.optimizer)
-        if not hasattr(self, "metrics"):
-            self.metrics = self.build_metrics(self.cfg)
         if not hasattr(self, "evaluator"):
             self.evaluator = self.build_evaluator(
                 self.cfg, self.debug, self.logger, self.seed,
-                self.device, self.model, self.metrics)
+                self.device, self.model)
         self.start_epoch = 1
         self.best_metric = -1
-        self.main_metric = self.metrics[0]  # Always assume the first metric is the main
+        self.main_metric = self.evaluator.metrics[0]  # Always assume the first metric is the main
         self.best_epoch = -1
+        self.image_key = 'image'
+        self.label_key = 'label'
 
     @classmethod
     def build_writer(cls, cfg):
@@ -74,11 +70,11 @@ class DefaultTrainer:
 
     @classmethod
     def build_train_loader(cls, cfg, logger, seed, debug):
-        return TrainPartitionedDataLoader(cfg, logger, seed, debug)
+        return get_train_loader(cfg, logger, seed, debug)
 
     @classmethod
     def build_eval_loader(cls, cfg, logger, debug):
-        return EvalPartitionedDataLoader(cfg, logger, debug)
+        return get_eval_loader(cfg, logger, debug)
 
     @classmethod
     def build_model(cls, cfg):
@@ -97,16 +93,10 @@ class DefaultTrainer:
         return build_scheduler(cfg.train.scheduler, optimizer, cfg.train.max_epochs)
 
     @classmethod
-    def build_metrics(cls, cfg) -> List[MetricBase]:
-        return [
-            CumulativeMetricWrapper(LossMetric(cls.build_loss(cfg)), name="Loss")
-        ]
-
-    @classmethod
-    def build_evaluator(cls, cfg, debug, logger, seed, device, model, metrics):
+    def build_evaluator(cls, cfg, debug, logger, seed, device, model):
         eval_loader = cls.build_eval_loader(cfg, logger, debug)
-        return DefaultEvaluator(cfg, debug, output_results=False, logger=logger, seed=seed, device=device,
-                                eval_loader=eval_loader, model=model, metrics=metrics)
+        return DefaultEvaluator(cfg, debug, output_results=False, logger=logger, seed=seed,
+                                device=device, eval_loader=eval_loader, model=model)
 
     def resume_or_load(self, ckpt_path=None, resume=False):
         """
@@ -167,8 +157,8 @@ class DefaultTrainer:
 
         start = time.time()
         self.optimizer.zero_grad()
-        images = batch_data['image'].to(self.device)
-        labels = batch_data['label'].to(self.device)
+        images = batch_data[self.image_key].to(self.device)
+        labels = batch_data[self.label_key].to(self.device)
         with torch.amp.autocast(self.device.type):
             prediction = self.model(images)
             loss = self.criterion(prediction, labels)
@@ -189,7 +179,7 @@ class DefaultTrainer:
             start_time_epoch = time.time()
             start_data = time.time()
             for step, batch_data in enumerate(self.train_loader, start=1):
-                num_samples = batch_data['image'].size(0)
+                num_samples = batch_data[self.image_key].size(0)
                 data_time = time.time() - start_data
                 loss, train_batch_stats = self.train_batch(batch_data)
                 stats_list.append(({
@@ -214,13 +204,13 @@ class DefaultTrainer:
             # -------------- validating model ---------------
             metrics_data, val_total_time = self.evaluator.evaluate()
             # --------- logging validation result ----------
-            metrics_str = "\n".join(m.format_for_log(metrics_data[m.name]) for m in self.metrics)
+            metrics_str = "\n".join(m.format_for_log(metrics_data[m.name]) for m in self.evaluator.metrics)
             self.logger.info(
                 f"Validation [{epoch}/{self.cfg.train.max_epochs}] " +
                 f"Validation-Time {val_total_time:.3f}\n" +
                 metrics_str
             )
-            for m in self.metrics:
+            for m in self.evaluator.metrics:
                 for k, v in m.get_values_to_write(metrics_data[m.name]):
                     self.writer.add_scalar(f"valid/{k}", v, epoch)
 
