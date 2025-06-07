@@ -1,20 +1,11 @@
-from .loader import GenericEvalDataLoader, GenericTrainDataLoader
-from .shenzhen.loader import ShenzhenEvalDataLoader, ShenzhenTrainDataLoader
+from utils import get_filename_from_meta
 
 
-def get_train_loader(cfg, logger, seed, debug):
-    if "Shenzhen_Hospital" in cfg.dataset.name:
-        return ShenzhenTrainDataLoader(cfg, logger, seed, debug)
-    elif "Generic" in cfg.dataset.name:
-        return GenericTrainDataLoader(cfg, logger, seed, debug)
-    else:
-        raise ValueError(f"Unsupported dataset: {cfg.dataset.name}")
+def get_filename_from_data(data_item):
+    if hasattr(data_item, 'meta') and data_item.meta:
+        return get_filename_from_meta(data_item.meta)
+    return "Unknown Filename"
 
 
-def get_eval_loader(cfg, logger, debug, **kwargs):
-    if "Shenzhen_Hospital" in cfg.dataset.name:
-        return ShenzhenEvalDataLoader(cfg, logger, debug, **kwargs)
-    elif "Generic" in cfg.dataset.name:
-        return GenericEvalDataLoader(cfg, logger, debug, **kwargs)
-    else:
-        raise ValueError(f"Unsupported dataset: {cfg.dataset.name}")
+def get_key(data_item, key):
+    return f"_{key}"

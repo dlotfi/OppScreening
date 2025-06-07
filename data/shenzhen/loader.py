@@ -7,7 +7,7 @@ import monai.transforms as mt
 from monai.data import MetaTensor
 from monai.utils import MetaKeys
 
-from utils import get_filename_from_meta
+from data.utils import get_key, get_filename_from_data
 from data.loader import PartitionedDataLoader
 from data.shenzhen.transforms import MultiLabelToBinaryMaskd, FgBgThresholdToIndicesd, BinaryMaskToGlobalLabeld
 from data.transforms import DefaultInitTransformsd, DefaultFinalTransformsd, RandomPatchd, SafeSaveImaged, RenameItemsd
@@ -108,7 +108,7 @@ class ShenzhenTrainDataLoader(ShenzhenBaseDataLoader):
             # DEBUGGING: Log image shape and path after loading
             mt.DataStatsd(
                 keys='image', name=self.logger.name, prefix='Loaded Image',
-                additional_info=lambda x: get_filename_from_meta(x.meta),
+                additional_info=get_filename_from_data,
                 data_type=False, data_shape=True, value_range=False, data_value=False,
             ) if self.debug else None,
             # Ensemble ROIs into a single mask
@@ -136,8 +136,6 @@ class ShenzhenTrainDataLoader(ShenzhenBaseDataLoader):
                 keys='image', name=self.logger.name, prefix='Cropped ROI Image',
                 data_type=False, data_shape=True, value_range=False, data_value=False,
             ) if self.cfg.preprocess.crop_roi and self.debug else None,
-            # Delete unused keys to save memory
-            mt.DeleteItemsd(keys=roi_keys) if not self.debug else None,
             # Find positions having the criteria as foreground and background
             FgBgThresholdToIndicesd(
                 keys='mask',
@@ -184,12 +182,6 @@ class ShenzhenTrainDataLoader(ShenzhenBaseDataLoader):
             mt.RandGaussianNoised(keys='image', mean=0, std=0.01, prob=0.5),
             mt.RandGaussianSmoothd(
                 keys='image', sigma_x=(0, 0.5), sigma_y=(0, 0.5), sigma_z=(0, 0.5), prob=0.2),
-            # DEBUGGING: Save the images and masks for debugging purposes
-            SafeSaveImaged(
-                keys=keys,
-                output_dir=os.path.join(self.cfg.run_dir, "train_saved_samples"),
-                add_key_suffix=True
-            ) if self.debug else None,
             # Create a global label for each patch based on the mask
             BinaryMaskToGlobalLabeld(
                 keys='mask',
@@ -198,6 +190,12 @@ class ShenzhenTrainDataLoader(ShenzhenBaseDataLoader):
                 category_key='category'
             ),
             RenameItemsd(mappings={'mask_label': 'label'}),
+            # DEBUGGING: Save the images and masks for debugging purposes
+            SafeSaveImaged(
+                keys=keys,
+                output_dir=os.path.join(self.cfg.run_dir, "train_saved_samples"),
+                suffix=get_key
+            ) if self.debug else None,
             DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not self.debug)
         ]
         return transforms
@@ -226,7 +224,7 @@ class ShenzhenEvalDataLoader(ShenzhenBaseDataLoader):
             # DEBUGGING: Log image shape and path after loading
             mt.DataStatsd(
                 keys='image', name=self.logger.name, prefix='Loaded Image',
-                additional_info=lambda x: get_filename_from_meta(x.meta),
+                additional_info=get_filename_from_data,
                 data_type=False, data_shape=True, value_range=False, data_value=False,
             ) if self.debug else None,
             # Ensemble ROIs into a single mask
@@ -242,15 +240,13 @@ class ShenzhenEvalDataLoader(ShenzhenBaseDataLoader):
             mt.CropForegroundd(
                 keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True
             ) if self.cfg.preprocess.crop_roi else None,
-            # Delete unused keys to save memory
-            mt.DeleteItemsd(keys=roi_keys) if not self.debug else None,
+            RenameItemsd(mappings={'category': 'label'}),
             # DEBUGGING: Save images and masks for debugging purposes
             SafeSaveImaged(
                 keys=keys,
                 output_dir=os.path.join(self.cfg.run_dir, "eval_saved_samples"),
-                add_key_suffix=True
+                suffix=get_key
             ) if self.debug else None,
-            RenameItemsd(mappings={'category': 'label'}),
             DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not self.debug)
         ]
         return transforms

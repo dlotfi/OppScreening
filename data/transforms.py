@@ -150,18 +150,18 @@ class SafeSaveImaged(TransformsBundle):
     Args:
         keys: Keys to save from the input dictionary.
         output_dir: Directory to save the images.
-        add_key_suffix: Whether to add the key name as a suffix to the filename.
+        suffix: Optional callable function to add a suffix to the filename.
     """
-    def __init__(self, keys: KeysCollection, output_dir: str, add_key_suffix: bool = False):
+    def __init__(self, keys: KeysCollection, output_dir: str, suffix: Optional[Callable] = None):
         super().__init__(keys)
         self.output_dir = output_dir
-        self.add_key_suffix = add_key_suffix
+        self.suffix = suffix
         if is_main_process():
             os.makedirs(self.output_dir, exist_ok=True)
 
     def get_transforms(self):
         return [
-            AddKeySuffixToFileName(keys=self.keys) if self.add_key_suffix else None,
+            AddSuffixToFileName(keys=self.keys, suffix=self.suffix) if self.suffix else None,
             mt.SaveImaged(
                 keys=self.keys,
                 output_dir=self.output_dir,
@@ -257,38 +257,43 @@ class RenameItemsd(mt.MapTransform):
         return new_data
 
 
-class AddKeySuffixToFileName(mt.MapTransform):
+class AddSuffixToFileName(mt.MapTransform):
     """
-    Add key name as suffix to the filename in the metadata.
+    Add suffix to the filename in the metadata.
     """
     def __init__(
             self,
             keys: KeysCollection,
             meta_keys: KeysCollection | None = None,
-            meta_key_postfix: str = PostFix.meta()
+            meta_key_postfix: str = PostFix.meta(),
+            suffix: Optional[Callable] = None
     ):
         super().__init__(keys)
         self.meta_keys = ensure_tuple_rep(meta_keys, len(self.keys))
         self.meta_key_postfix = ensure_tuple_rep(meta_key_postfix, len(self.keys))
+        self.suffix = suffix
 
     @staticmethod
     def _add_suffix_to_file_name(filepath, suffix):
+        if not suffix:
+            return filepath
         dirpath = os.path.dirname(filepath)
         basename = os.path.basename(filepath)
-        i = basename.find(".")
+        ext_idx = basename.find(".")
         return os.path.join(
-            dirpath, f"{basename[:i]}{suffix}{basename[i:]}" if i != -1 else f"{basename}{suffix}")
+            dirpath, f"{basename[:ext_idx]}{suffix}{basename[ext_idx:]}" if ext_idx != -1 else f"{basename}{suffix}")
 
     def __call__(self, data):
         d = dict(data)  # Make a copy of the input data dictionary.
         for key, meta_key, meta_key_postfix in self.key_iterator(d, self.meta_keys, self.meta_key_postfix):
+            suffix = self.suffix(data, key) if self.suffix is not None else None
             if isinstance(d[key], MetaTensor):
                 d[key].meta[ImageMetaKey.FILENAME_OR_OBJ] = self._add_suffix_to_file_name(
-                    d[key].meta[ImageMetaKey.FILENAME_OR_OBJ], f"_{key}")
+                    d[key].meta[ImageMetaKey.FILENAME_OR_OBJ], suffix)
             if meta_key is None and meta_key_postfix is not None:
                 meta_key = f"{key}_{meta_key_postfix}"
             meta_data = d.get(meta_key) if meta_key is not None else None
             if meta_data is not None:
                 meta_data[ImageMetaKey.FILENAME_OR_OBJ] = self._add_suffix_to_file_name(
-                    meta_data[ImageMetaKey.FILENAME_OR_OBJ], f"_{key}")
+                    meta_data[ImageMetaKey.FILENAME_OR_OBJ], suffix)
         return d

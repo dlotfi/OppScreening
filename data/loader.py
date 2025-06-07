@@ -8,6 +8,7 @@ from monai.data import Dataset, CacheDataset, DataLoader, partition_dataset
 
 from utils import get_rank, get_world_size
 from .transforms import DefaultInitTransformsd, DefaultFinalTransformsd, RandomPatchd, SafeSaveImaged
+from .utils import get_key
 
 
 class PartitionedDataLoader(DataLoader, ABC):
@@ -127,7 +128,8 @@ class GenericTrainDataLoader(GenericBaseDataLoader):
             ),
             SafeSaveImaged(
                 keys=keys,
-                output_dir=os.path.join(self.cfg.run_dir, f"train_saved_samples")
+                output_dir=os.path.join(self.cfg.run_dir, f"train_saved_samples"),
+                suffix=get_key
             ) if self.debug else None,
             DefaultFinalTransformsd(keys=keys, cleanup_keys=not self.debug)
         ]
@@ -151,7 +153,8 @@ class GenericEvalDataLoader(GenericBaseDataLoader):
             ),
             SafeSaveImaged(
                 keys=keys,
-                output_dir=os.path.join(self.cfg.run_dir, f"eval_saved_samples")
+                output_dir=os.path.join(self.cfg.run_dir, f"eval_saved_samples"),
+                suffix=get_key
             ) if self.debug else None,
             DefaultFinalTransformsd(keys=keys, cleanup_keys=not self.debug)
         ]
