@@ -4,11 +4,11 @@ import torch
 
 from data import get_eval_loader
 from engine import DefaultTrainer, default_argument_parser, launch
-from evaluator_cls import Evaluator
+from evaluator_cls import ClsEvaluator
 from utils import load_config, setup_logger, average_stats
 
 
-class Trainer(DefaultTrainer):
+class ClsTrainer(DefaultTrainer):
 
     @classmethod
     def build_logger(cls, cfg):
@@ -26,8 +26,8 @@ class Trainer(DefaultTrainer):
     @classmethod
     def build_evaluator(cls, cfg, debug, logger, seed, device, model):
         eval_loader = cls.build_eval_loader(cfg, logger, debug)
-        return Evaluator(cfg, debug, output_results=False, logger=logger, seed=seed,
-                         device=device, eval_loader=eval_loader, model=model)
+        return ClsEvaluator(cfg, debug, output_results=False, logger=logger, seed=seed,
+                            device=device, eval_loader=eval_loader, model=model)
 
     def get_train_batch_stats(self, batch_data):
         batch_stats = super().get_train_batch_stats(batch_data)
@@ -53,12 +53,12 @@ def main(args):
     cfg = load_config(args.config_file, args.opts)
 
     if args.eval_only:
-        evaluator = Evaluator(cfg, args.debug, output_results=True, ckpt_path=args.ckpt_path)
+        evaluator = ClsEvaluator(cfg, args.debug, output_results=True, ckpt_path=args.ckpt_path)
         evaluator.logger.log_params(cfg, args)
         evaluator.evaluate()
         return
 
-    trainer = Trainer(cfg, args.debug)
+    trainer = ClsTrainer(cfg, args.debug)
     trainer.logger.log_params(cfg, args)
     trainer.resume_or_load(ckpt_path=args.ckpt_path, resume=args.resume)
     trainer.train()
@@ -78,3 +78,4 @@ def invoke_main() -> None:
 
 if __name__ == "__main__":
     invoke_main()  # pragma: no cover
+

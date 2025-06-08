@@ -2,8 +2,7 @@ from abc import ABC, abstractmethod
 from typing import Sequence
 
 import numpy as np
-import torch
-from monai.metrics import CumulativeIterationMetric, ROCAUCMetric, ConfusionMatrixMetric
+from monai.metrics import CumulativeIterationMetric, ROCAUCMetric, ConfusionMatrixMetric, DiceMetric
 from monai.utils import Average, MetricReduction
 
 
@@ -165,3 +164,30 @@ class ConfMatMetric(CumulativeMetricUnreducedWrapper):
             scalars.extend(super().get_values_to_write(
                 metric_data[i], f"{postfix}_{metric_name.capitalize()}"))
         return scalars
+
+
+class DiceScoreMetric(CumulativeMetricUnreducedWrapper):
+    def __init__(self, name: str, category_names: Sequence[str],
+                 include_background: bool = False,
+                 value_avg: Average | str = Average.MICRO):
+        if not include_background:
+            category_names = category_names[1:]  # Exclude background if not included
+        super().__init__(DiceMetric(include_background=include_background, reduction=MetricReduction.NONE),
+                         name=name, category_names=category_names,
+                         value_avg=value_avg, require_binarized_pred=True)
+        self.include_background = include_background
+
+    def aggregate(self):
+        # Calculate micro average (average across all samples and all categories)
+        micro = self.metric.aggregate(reduction=MetricReduction.MEAN).item()
+
+        # Get per-category Dice scores
+        per_category = self.metric.aggregate(reduction=MetricReduction.MEAN_BATCH)
+        # Calculate macro average (average of per-category scores, ignoring NaNs)
+        macro = per_category.nanmean().item()
+
+        return {
+            Average.MICRO: micro,
+            Average.MACRO: macro,
+            Average.NONE: per_category.tolist()
+        }

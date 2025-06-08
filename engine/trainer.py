@@ -49,12 +49,14 @@ class DefaultTrainer:
             self.evaluator = self.build_evaluator(
                 self.cfg, self.debug, self.logger, self.seed,
                 self.device, self.model)
+        if not hasattr(self, "image_key"):
+            self.image_key = 'image'
+        if not hasattr(self, "label_key"):
+            self.label_key = 'label'
         self.start_epoch = 1
         self.best_metric = -1
         self.main_metric = self.evaluator.metrics[0]  # Always assume the first metric is the main
         self.best_epoch = -1
-        self.image_key = 'image'
-        self.label_key = 'label'
 
     @classmethod
     def build_writer(cls, cfg):

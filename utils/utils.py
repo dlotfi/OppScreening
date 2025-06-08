@@ -156,3 +156,14 @@ def get_filename_from_meta(metadict: Dict) -> str:
     Get the filename from the metadata dictionary.
     """
     return metadict[ImageMetaKey.FILENAME_OR_OBJ]
+
+
+def to_tensor(data, dtype=None, device=None):
+    """
+    Convert data to a torch tensor with specified dtype and device.
+    """
+    if data is None:
+        return None
+    if isinstance(data, torch.Tensor):
+        return data.to(dtype=dtype, device=device)
+    return torch.tensor(data, dtype=dtype, device=device)

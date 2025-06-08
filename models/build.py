@@ -1,4 +1,5 @@
-from monai.networks.nets import DenseNet121, resnet50
+from monai.networks.layers import Norm
+from monai.networks.nets import DenseNet121, resnet50, UNet
 from monai.networks.nets.densenet import _Transition
 
 from .pool3d import DeterministicPool3d
@@ -34,5 +35,17 @@ def build_model(model_cfg, deterministic_algorithms):
                 pool_type='max'
             )
         return resnet
+    elif model_name == 'unet':
+        unet = UNet(
+            spatial_dims=3,
+            in_channels=in_channels,
+            out_channels=num_classes,
+            channels=model_cfg.channels,
+            strides=model_cfg.strides,
+            num_res_units=model_cfg.num_res_units,
+            norm=Norm.BATCH
+        )
+        # todo: add deterministic algorithms support for UNet
+        return unet
     else:
         raise ValueError(f"Model {model_name} not supported")

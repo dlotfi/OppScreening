@@ -62,7 +62,7 @@ def load_config(config_file, opts):
         cfg.run_dir = os.path.join('runs', cfg.dataset.name, config_name)
     if is_main_process():
         if os.path.exists(cfg.run_dir):
-            raise "Run directory already exists"
+            raise FileExistsError("Run directory already exists")
         os.makedirs(cfg.run_dir)
         with open(os.path.join(cfg.run_dir, 'config.json'), 'w') as f:
             json.dump(cfg.to_dict(), f, indent=4)

@@ -33,6 +33,7 @@ class TriALSBaseDataLoader(PartitionedDataLoader, ABC):
         roi_dir = os.path.join(data_dir, "labelsTr")
         crop_roi_dir = os.path.join(data_dir, "labelsTr_PseudoLiver")
         image_postfix = self.cfg.dataset.image_postfix or "nocontrast"
+        label_postfix = self.cfg.dataset.image_postfix or "combined"
         crop_roi = self.cfg.preprocess.crop_roi
 
         data = []
@@ -41,9 +42,9 @@ class TriALSBaseDataLoader(PartitionedDataLoader, ABC):
                 continue
             data_item = {
                 "image": f'{ct_dir}/{row["ExaminationNo"]}/{row["ExaminationNo"]}_{image_postfix}.nii.gz',
-                "mask": f'{roi_dir}/{row["ExaminationNo"]}/{row["ExaminationNo"]}_combined.nii.gz',
+                "mask": f'{roi_dir}/{row["ExaminationNo"]}/{row["ExaminationNo"]}_{label_postfix}.nii.gz',
                 "category": 1,
-                "crop_roi": f'{crop_roi_dir}/{row["ExaminationNo"]}/{row["ExaminationNo"]}_combined.nii.gz' if crop_roi else None,
+                "crop_roi": f'{crop_roi_dir}/{row["ExaminationNo"]}/{row["ExaminationNo"]}_{label_postfix}.nii.gz' if crop_roi else None,
             }
             data.append(data_item)
         return data
@@ -70,6 +71,8 @@ class TriALSTrainDataLoader(TriALSBaseDataLoader):
                 zscore_normalize=self.cfg.preprocess.zscore_normalize,
                 # log_stats=logger.name if debug else False
             ),
+            # Make sure the masks are binary
+            mt.AsDiscreted(keys=roi_keys, threshold=0.5),
             # DEBUGGING: Log image shape and path after loading
             mt.DataStatsd(
                 keys='image', name=self.logger.name, prefix='Loaded Image',
@@ -141,13 +144,14 @@ class TriALSTrainDataLoader(TriALSBaseDataLoader):
             mt.RandGaussianSmoothd(
                 keys='image', sigma_x=(0, 0.5), sigma_y=(0, 0.5), sigma_z=(0, 0.5), prob=0.2),
             # Create a global label for each patch based on the mask
-            BinaryMaskToGlobalLabeld(
-                keys='mask',
-                output_postfix='_label',
-                threshold=self.cfg.train.patch_fg_threshold,
-                category_key='category'
-            ),
-            RenameItemsd(mappings={'mask_label': 'label'}),
+            # BinaryMaskToGlobalLabeld(
+            #     keys='mask',
+            #     output_postfix='_label',
+            #     threshold=self.cfg.train.patch_fg_threshold,
+            #     category_key='category'
+            # ),
+            # RenameItemsd(mappings={'mask_label': 'label'}),
+            RenameItemsd(mappings={'category': 'label'}),
             # DEBUGGING: Save the images and masks for debugging purposes
             SafeSaveImaged(
                 keys=keys,
@@ -179,6 +183,8 @@ class TriALSEvalDataLoader(TriALSBaseDataLoader):
                 zscore_normalize=self.cfg.preprocess.zscore_normalize,
                 log_stats=self.logger.name if self.debug else False
             ),
+            # Make sure the masks are binary
+            mt.AsDiscreted(keys=roi_keys, threshold=0.5),
             # DEBUGGING: Log image shape and path after loading
             mt.DataStatsd(
                 keys='image', name=self.logger.name, prefix='Loaded Image',
