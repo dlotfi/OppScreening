@@ -167,3 +167,9 @@ def to_tensor(data, dtype=None, device=None):
     if isinstance(data, torch.Tensor):
         return data.to(dtype=dtype, device=device)
     return torch.tensor(data, dtype=dtype, device=device)
+
+
+def name_with_key_formatter(metadict: dict, *args):
+    subject = get_filename_from_meta(metadict)
+    key_name = metadict["key"]
+    return {"subject": f"{subject}", "idx": key_name}

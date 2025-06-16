@@ -4,12 +4,12 @@ from functools import partial
 import pandas as pd
 import torch
 import torch.nn.functional as F
-from monai.transforms import SaveImaged, Transform
+from monai.transforms import SaveImaged
 
 from data import get_eval_loader
 from engine import DefaultEvaluator, AUROCMetric, ConfMatMetric
 from patch_aggregator import PatchAggregator
-from utils import sliding_patch_inference, get_filename_from_meta
+from utils import sliding_patch_inference, get_filename_from_meta, name_with_key_formatter
 
 
 class ClsEvaluator(DefaultEvaluator):
@@ -34,7 +34,7 @@ class ClsEvaluator(DefaultEvaluator):
         ]
 
     def _get_patch_label(self, inputs, labels):
-        # Assuming inputs are binary masks of shape: (B*b, 1, h, w, d) and labels are binary labels of shape: (B)
+        # Assuming inputs are binary masks of shape: (B*b, 1, h, w, d) and labels are global labels of shape: (B)
         # where b = sliding window batch size, and h, w, d = patch dimensions
         input_volume = inputs[0].numel()
         all_except_batch = tuple(range(1, inputs.dim()))
@@ -50,27 +50,21 @@ class ClsEvaluator(DefaultEvaluator):
         return logits  # Shape: (B*b, N)
 
     def _save_batch_results(self, batch_data, patch_labels, patch_probs, volume_probs):
-        def custom_name_formatter(metadict: dict, saver: Transform):
-            subject = get_filename_from_meta(metadict)
-            key_name = metadict["key"]
-            return {"subject": f"{subject}", "idx": key_name}
 
         output_dir = os.path.join(self.cfg.run_dir, "results")
         csv_path = os.path.join(output_dir, 'volume_preds.csv')
         num_classes = volume_probs.size(-1)
-        num_categories = len(self.eval_loader.category_names)
-        assert num_classes == num_categories, \
-            f"Number of classes ({num_classes}) does not match number of categories ({num_categories})"
+        category_names = self.eval_loader.category_names
+        assert num_classes == len(category_names), \
+            f"Number of classes ({num_classes}) does not match number of categories ({len(category_names)})"
 
         # Convert to regular Tensors (no embedded meta).
         patch_labels = torch.Tensor(patch_labels)
         patch_probs = torch.Tensor(patch_probs)
 
         # Dynamically create separate keys for each label and probability channel
-        saver_keys = []
-        for c in range(num_classes):
-            saver_keys.append(f"label_{c}")
-            saver_keys.append(f"prob_{c}")
+        saver_keys = [f"label_{c}" for c in range(num_classes)] + \
+            [f"prob_{c}" for c in range(num_classes)]
 
         saver = SaveImaged(
             keys=saver_keys,
@@ -79,9 +73,10 @@ class ClsEvaluator(DefaultEvaluator):
             output_postfix="",
             output_dir=output_dir,
             output_ext=".nii.gz",
-            output_name_formatter=custom_name_formatter,
+            output_name_formatter=name_with_key_formatter,
             separate_folder=False,
             print_log=False,
+            mode='nearest'
         )
 
         batch_size = patch_labels.shape[0]
@@ -90,7 +85,7 @@ class ClsEvaluator(DefaultEvaluator):
         for i in range(batch_size):
             meta_dict = dict(batch_data['image'][i].meta)
             sample_dict = {}
-            for c, cat_name in enumerate(self.eval_loader.category_names):
+            for c, cat_name in enumerate(category_names):
                 # Create a separate meta for each channel
                 label_meta = {**meta_dict, "key": f"{cat_name}_label"}
                 prob_meta = {**meta_dict, "key": f"{cat_name}_prob"}
@@ -102,7 +97,7 @@ class ClsEvaluator(DefaultEvaluator):
             filename = os.path.basename(get_filename_from_meta(meta_dict))
             rows.append([filename] + volume_probs[i].tolist())
 
-        columns = ["File Name"] + self.eval_loader.category_names
+        columns = ["File Name"] + category_names
         pd.DataFrame(rows, columns=columns).to_csv(
             csv_path, index=False, mode='a', header=not os.path.exists(csv_path))
 

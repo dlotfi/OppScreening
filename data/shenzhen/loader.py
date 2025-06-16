@@ -174,7 +174,9 @@ class ShenzhenTrainDataLoader(ShenzhenBaseDataLoader):
                 prob=0.5,  # single probability for all affine transformations
             ),
             # mt.RandGridDistortiond(keys=keys, mode=interpolation_mode, distort_limit=0.02, prob=0.5),
-            mt.RandFlipd(keys=keys, spatial_axis=[0, 1, 2], prob=0.5),
+            mt.RandFlipd(keys=keys, prob=0.5, spatial_axis=0),
+            mt.RandFlipd(keys=keys, prob=0.5, spatial_axis=1),
+            mt.RandFlipd(keys=keys, prob=0.5, spatial_axis=2),
             # Intensity Augmentations
             mt.RandAdjustContrastd(keys='image', gamma=(0.7, 1.5), prob=0.5),
             mt.RandShiftIntensityd(keys='image', offsets=0.05, prob=0.5),

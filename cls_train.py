@@ -4,7 +4,7 @@ import torch
 
 from data import get_eval_loader
 from engine import DefaultTrainer, default_argument_parser, launch
-from evaluator_cls import ClsEvaluator
+from cls_evaluator import ClsEvaluator
 from utils import load_config, setup_logger, average_stats
 
 

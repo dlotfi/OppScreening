@@ -1,23 +1,18 @@
 from engine import default_argument_parser, launch
-from evaluate_seg import SegEvaluator
-from train_cls import ClsTrainer
+from seg_evaluator import SegEvaluator
+from cls_train import ClsTrainer
 from utils import load_config
 
 
 class SegTrainer(ClsTrainer):
     def __init__(self, cfg, debug, **kwargs):
-        super().__init__(cfg, debug, label_key="mask_", **kwargs)
+        super().__init__(cfg, debug, label_key="mask", **kwargs)
 
     @classmethod
     def build_evaluator(cls, cfg, debug, logger, seed, device, model):
         eval_loader = cls.build_eval_loader(cfg, logger, debug)
-        return SegEvaluator(cfg, debug, output_results=False, logger=logger, seed=seed,
+        return SegEvaluator(cfg, debug, output_results=True, logger=logger, seed=seed,
                             device=device, eval_loader=eval_loader, model=model)
-
-    def train_batch(self, batch_data):
-        # batch_data['mask_'] = batch_data['label'].view(-1, 1, 1, 1, 1) * batch_data['mask']
-        batch_data['mask_'] = batch_data['mask']
-        return super().train_batch(batch_data)
 
 
 def main(args):

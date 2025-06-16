@@ -1,7 +1,8 @@
 from monai.networks.layers import Norm
-from monai.networks.nets import DenseNet121, resnet50, UNet
+from monai.networks.nets import DenseNet121, resnet50, UNet, SwinUNETR
 from monai.networks.nets.densenet import _Transition
 
+from .Universal_model import Universal_model
 from .pool3d import DeterministicPool3d
 
 
@@ -47,5 +48,20 @@ def build_model(model_cfg, deterministic_algorithms):
         )
         # todo: add deterministic algorithms support for UNet
         return unet
+    elif model_name == 'suprem_universal_unet':
+        unet = Universal_model(out_channels=num_classes, encoding='word_embedding')
+        # todo: add deterministic algorithms support for SuPreM_Universal_UNet
+        return unet
+    elif model_name == 'swinunetr':
+        swin_unetr = SwinUNETR(
+            spatial_dims=3,
+            img_size=model_cfg.input_size,
+            in_channels=in_channels,
+            out_channels=num_classes,
+            feature_size=model_cfg.feature_size,
+            use_checkpoint=model_cfg.use_checkpoint
+        )
+        # todo: add deterministic algorithms support for SwinUNETR
+        return swin_unetr
     else:
         raise ValueError(f"Model {model_name} not supported")

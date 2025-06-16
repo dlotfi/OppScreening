@@ -31,10 +31,15 @@ class CheckpointSaver:
         torch.save(state, checkpoint_path)
         self.logger.info(f"Checkpoint was saved to '{checkpoint_path}'")
 
-    def _load_state_dict(self, model, state_dict):
+    def _load_state_dict(self, model, checkpoint):
         if hasattr(model, 'module'):
             model = model.module
+        if hasattr(model, 'load_from'):
+            self.logger.info("Using custom load_from method for model.")
+            model.load_from(checkpoint)
+            return
         # Remove 'module.' prefix from state_dict keys if exists
+        state_dict = checkpoint.pop('state_dict', checkpoint)
         new_state_dict = {}
         for k, v in state_dict.items():
             if k.startswith('module.'):
@@ -55,8 +60,7 @@ class CheckpointSaver:
         if not os.path.isfile(checkpoint_path):
             raise FileNotFoundError(f"Checkpoint file not found: {checkpoint_path}")
         checkpoint = torch.load(checkpoint_path, map_location=torch.device('cpu'), weights_only=False)
-        model_state = checkpoint.pop('state_dict', checkpoint)
-        self._load_state_dict(model, model_state)
+        self._load_state_dict(model, checkpoint)
         if just_model_state:
             self.logger.info(f"Model state was loaded from '{checkpoint_path}'")
             return

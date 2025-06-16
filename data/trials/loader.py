@@ -33,7 +33,8 @@ class TriALSBaseDataLoader(PartitionedDataLoader, ABC):
         roi_dir = os.path.join(data_dir, "labelsTr")
         crop_roi_dir = os.path.join(data_dir, "labelsTr_PseudoLiver")
         image_postfix = self.cfg.dataset.image_postfix or "nocontrast"
-        label_postfix = self.cfg.dataset.image_postfix or "combined"
+        label_postfix = self.cfg.dataset.label_postfix or "combined"
+        crop_roi_postfix = "combined"
         crop_roi = self.cfg.preprocess.crop_roi
 
         data = []
@@ -44,7 +45,7 @@ class TriALSBaseDataLoader(PartitionedDataLoader, ABC):
                 "image": f'{ct_dir}/{row["ExaminationNo"]}/{row["ExaminationNo"]}_{image_postfix}.nii.gz',
                 "mask": f'{roi_dir}/{row["ExaminationNo"]}/{row["ExaminationNo"]}_{label_postfix}.nii.gz',
                 "category": 1,
-                "crop_roi": f'{crop_roi_dir}/{row["ExaminationNo"]}/{row["ExaminationNo"]}_{label_postfix}.nii.gz' if crop_roi else None,
+                "crop_roi": f'{crop_roi_dir}/{row["ExaminationNo"]}/{row["ExaminationNo"]}_{crop_roi_postfix}.nii.gz' if crop_roi else None,
             }
             data.append(data_item)
         return data
@@ -135,7 +136,9 @@ class TriALSTrainDataLoader(TriALSBaseDataLoader):
                 prob=0.5,  # single probability for all affine transformations
             ),
             # mt.RandGridDistortiond(keys=keys, mode=interpolation_mode, distort_limit=0.02, prob=0.5),
-            mt.RandFlipd(keys=keys, spatial_axis=[0, 1, 2], prob=0.5),
+            mt.RandFlipd(keys=keys, prob=0.5, spatial_axis=0),
+            mt.RandFlipd(keys=keys, prob=0.5, spatial_axis=1),
+            mt.RandFlipd(keys=keys, prob=0.5, spatial_axis=2),
             # Intensity Augmentations
             mt.RandAdjustContrastd(keys='image', gamma=(0.7, 1.5), prob=0.5),
             mt.RandShiftIntensityd(keys='image', offsets=0.05, prob=0.5),
@@ -144,19 +147,18 @@ class TriALSTrainDataLoader(TriALSBaseDataLoader):
             mt.RandGaussianSmoothd(
                 keys='image', sigma_x=(0, 0.5), sigma_y=(0, 0.5), sigma_z=(0, 0.5), prob=0.2),
             # Create a global label for each patch based on the mask
-            # BinaryMaskToGlobalLabeld(
-            #     keys='mask',
-            #     output_postfix='_label',
-            #     threshold=self.cfg.train.patch_fg_threshold,
-            #     category_key='category'
-            # ),
-            # RenameItemsd(mappings={'mask_label': 'label'}),
-            RenameItemsd(mappings={'category': 'label'}),
+            BinaryMaskToGlobalLabeld(
+                keys='mask',
+                output_postfix='_label',
+                threshold=self.cfg.train.patch_fg_threshold,
+                category_key='category'
+            ),
+            RenameItemsd(mappings={'mask_label': 'label'}),
             # DEBUGGING: Save the images and masks for debugging purposes
             SafeSaveImaged(
                 keys=keys,
                 output_dir=os.path.join(self.cfg.run_dir, "train_saved_samples"),
-                suffix=get_key,
+                suffix=get_key
             ) if self.debug else None,
             DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not self.debug)
         ]
@@ -202,7 +204,7 @@ class TriALSEvalDataLoader(TriALSBaseDataLoader):
             SafeSaveImaged(
                 keys=keys,
                 output_dir=os.path.join(self.cfg.run_dir, "eval_saved_samples"),
-                suffix=get_key,
+                suffix=get_key
             ) if self.debug else None,
             DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not self.debug)
         ]
