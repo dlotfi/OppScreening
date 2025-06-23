@@ -55,10 +55,11 @@ class SegEvaluator(DefaultEvaluator):
         for i in range(batch_size):
             meta_dict_img = dict(batch_data['image'][i].meta)
             # Get all predicted class masks except background (index 0)
-            pred_tensor = post_pred(volume_probs[i])[1:]
+            # Convert to regular Tensors (no embedded meta), otherwise saver will ignore provided metadata.
+            pred_tensor = torch.Tensor(post_pred(volume_probs[i])[1:])
             # Create a dictionary with all class predictions and their meta dicts
             sample_dict = {}
-            for c, cat_name in enumerate(category_names, start=1):
+            for c, cat_name in enumerate(category_names[1:], start=1):
                 sample_dict[f"pred_{c}"] = pred_tensor[c - 1:c]
                 sample_dict[f"pred_{c}_meta_dict"] = {**meta_dict_img, "key": f"{cat_name}_pred"}
             saver(sample_dict)

@@ -1,4 +1,5 @@
-from engine import default_argument_parser, launch
+from data import get_train_loader
+from engine import default_argument_parser, launch, DefaultTrainer
 from seg_evaluator import SegEvaluator
 from cls_train import ClsTrainer
 from utils import load_config
@@ -13,6 +14,16 @@ class SegTrainer(ClsTrainer):
         eval_loader = cls.build_eval_loader(cfg, logger, debug)
         return SegEvaluator(cfg, debug, output_results=True, logger=logger, seed=seed,
                             device=device, eval_loader=eval_loader, model=model)
+
+    @classmethod
+    def build_train_loader(cls, cfg, logger, seed, debug):
+        return get_train_loader(cfg, logger, seed, debug, task="segmentation")
+
+    def get_train_batch_stats(self, batch_data):
+        return DefaultTrainer.get_train_batch_stats(self, batch_data)
+
+    def format_stats_for_log(cls, stats_list):
+        return DefaultTrainer.format_stats_for_log(stats_list)
 
 
 def main(args):

@@ -58,7 +58,7 @@ class ClsEvaluator(DefaultEvaluator):
         assert num_classes == len(category_names), \
             f"Number of classes ({num_classes}) does not match number of categories ({len(category_names)})"
 
-        # Convert to regular Tensors (no embedded meta).
+        # Convert to regular Tensors (no embedded meta), otherwise saver will ignore provided metadata.
         patch_labels = torch.Tensor(patch_labels)
         patch_probs = torch.Tensor(patch_probs)
 

@@ -1,11 +1,14 @@
 from .loader import GenericEvalDataLoader, GenericTrainDataLoader
-from .shenzhen.loader import ShenzhenEvalDataLoader, ShenzhenTrainDataLoader
+from .shenzhen.loader import ShenzhenEvalDataLoader, ShenzhenTrainDataLoader, ShenzhenSegTrainDataLoader
 from .trials.loader import TriALSEvalDataLoader, TriALSTrainDataLoader
 
 
-def get_train_loader(cfg, logger, seed, debug):
+def get_train_loader(cfg, logger, seed, debug, task=None):
     if "Shenzhen_Hospital" in cfg.dataset.name:
-        return ShenzhenTrainDataLoader(cfg, logger, seed, debug)
+        if task == "segmentation":
+            return ShenzhenSegTrainDataLoader(cfg, logger, seed, debug)
+        else:
+            return ShenzhenTrainDataLoader(cfg, logger, seed, debug)
     elif cfg.dataset.name == "TriALS":
         return TriALSTrainDataLoader(cfg, logger, seed, debug)
     elif cfg.dataset.name == "Generic":

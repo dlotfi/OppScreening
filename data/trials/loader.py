@@ -4,9 +4,8 @@ from abc import ABC
 import pandas as pd
 import monai.transforms as mt
 
+import data.transforms as t
 from data.loader import PartitionedDataLoader
-from data.shenzhen.transforms import FgBgThresholdToIndicesd, BinaryMaskToGlobalLabeld
-from data.transforms import DefaultInitTransformsd, DefaultFinalTransformsd, RandomPatchd, SafeSaveImaged, RenameItemsd
 from data.utils import get_filename_from_data, get_key
 
 
@@ -61,7 +60,7 @@ class TriALSTrainDataLoader(TriALSBaseDataLoader):
         interpolation_mode = ['bilinear'] + ['nearest'] * (len(keys) - 1)
 
         transforms = [
-            DefaultInitTransformsd(
+            t.DefaultInitTransformsd(
                 keys=keys,
                 label_keys=roi_keys,
                 spacing=self.cfg.preprocess.spacing,
@@ -99,7 +98,7 @@ class TriALSTrainDataLoader(TriALSBaseDataLoader):
                 data_type=False, data_shape=True, value_range=False, data_value=False,
             ) if self.cfg.preprocess.crop_roi and self.debug else None,
             # Find positions having the criteria as foreground and background
-            FgBgThresholdToIndicesd(
+            t.FgBgThresholdToIndicesd(
                 keys='mask',
                 image_key='image',
                 fg_postfix='_fg_indices',
@@ -115,7 +114,7 @@ class TriALSTrainDataLoader(TriALSBaseDataLoader):
                 data_type=False, data_shape=True, value_range=False, data_value=False
             ) if self.debug else None,
             # Random patch sampling
-            RandomPatchd(
+            t.RandomPatchd(
                 keys=keys,
                 image_key='image',
                 # mask_key='mask',
@@ -147,20 +146,20 @@ class TriALSTrainDataLoader(TriALSBaseDataLoader):
             mt.RandGaussianSmoothd(
                 keys='image', sigma_x=(0, 0.5), sigma_y=(0, 0.5), sigma_z=(0, 0.5), prob=0.2),
             # Create a global label for each patch based on the mask
-            BinaryMaskToGlobalLabeld(
+            t.BinaryMaskToGlobalLabeld(
                 keys='mask',
                 output_postfix='_label',
                 threshold=self.cfg.train.patch_fg_threshold,
                 category_key='category'
             ),
-            RenameItemsd(mappings={'mask_label': 'label'}),
+            t.RenameItemsd(mappings={'mask_label': 'label'}),
             # DEBUGGING: Save the images and masks for debugging purposes
-            SafeSaveImaged(
+            t.SafeSaveImaged(
                 keys=keys,
                 output_dir=os.path.join(self.cfg.run_dir, "train_saved_samples"),
                 suffix=get_key
             ) if self.debug else None,
-            DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not self.debug)
+            t.DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not self.debug)
         ]
         return transforms
 
@@ -174,7 +173,7 @@ class TriALSEvalDataLoader(TriALSBaseDataLoader):
         keys = ['image'] + roi_keys
 
         transforms = [
-            DefaultInitTransformsd(
+            t.DefaultInitTransformsd(
                 keys=keys,
                 label_keys=roi_keys,
                 spacing=self.cfg.preprocess.spacing,
@@ -199,14 +198,14 @@ class TriALSEvalDataLoader(TriALSBaseDataLoader):
             mt.CropForegroundd(
                 keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True
             ) if self.cfg.preprocess.crop_roi else None,
-            RenameItemsd(mappings={'category': 'label'}),
+            t.RenameItemsd(mappings={'category': 'label'}),
             # DEBUGGING: Save images and masks for debugging purposes
-            SafeSaveImaged(
+            t.SafeSaveImaged(
                 keys=keys,
                 output_dir=os.path.join(self.cfg.run_dir, "eval_saved_samples"),
                 suffix=get_key
             ) if self.debug else None,
-            DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not self.debug)
+            t.DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not self.debug)
         ]
         return transforms
 
