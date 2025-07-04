@@ -2,6 +2,7 @@
     "seed": 42,
     "deterministic_algorithms": true,
     "run_dir": "DIRECTORY_TO_SAVE_LOGS_AND_RESULTS (OPTIONAL)",
+    "task": "Classification",  // "Classification", "Segmentation", "Registration"
     "dataset": {
         "name": "DATASET_NAME",
         "data_dir": "ROOT_DIR_OF_DATASET",

@@ -1,28 +1,30 @@
-from .loader import GenericEvalDataLoader, GenericTrainDataLoader
-from .shenzhen.loader import ShenzhenEvalDataLoader, ShenzhenTrainDataLoader, ShenzhenSegTrainDataLoader
-from .trials.loader import TriALSEvalDataLoader, TriALSTrainDataLoader
+from .shenzhen.loader_dyn import ShenzhenClsEvalDataLoaderDyn, ShenzhenClsTrainDataLoaderDyn, \
+    ShenzhenSegEvalDataLoaderDyn, ShenzhenSegTrainDataLoaderDyn
+from .shenzhen.loader import ShenzhenSegEvalDataLoader, ShenzhenSegTrainDataLoader
+from .trials.loader import TriALSSegEvalDataLoader, TriALSSegTrainDataLoader
 
 
-def get_train_loader(cfg, logger, seed, debug, task=None):
-    if "Shenzhen_Hospital" in cfg.dataset.name:
-        if task == "segmentation":
+def get_train_loader(cfg, logger, seed, debug):
+    if cfg.dataset.name == "Shenzhen_Hospital_Dynamic":
+        if cfg.task == "Classification":
+            return ShenzhenClsTrainDataLoaderDyn(cfg, logger, seed, debug)
+        elif cfg.task == "Segmentation":
+            return ShenzhenSegTrainDataLoaderDyn(cfg, logger, seed, debug)
+    if cfg.dataset.name == "Shenzhen_Hospital" and cfg.task == "Segmentation":
             return ShenzhenSegTrainDataLoader(cfg, logger, seed, debug)
-        else:
-            return ShenzhenTrainDataLoader(cfg, logger, seed, debug)
-    elif cfg.dataset.name == "TriALS":
-        return TriALSTrainDataLoader(cfg, logger, seed, debug)
-    elif cfg.dataset.name == "Generic":
-        return GenericTrainDataLoader(cfg, logger, seed, debug)
-    else:
-        raise ValueError(f"Unsupported dataset: {cfg.dataset.name}")
+    if cfg.dataset.name == "TriALS" and cfg.task == "Segmentation":
+        return TriALSSegTrainDataLoader(cfg, logger, seed, debug)
+    raise ValueError(f"Unsupported task: {cfg.task} or dataset: {cfg.dataset.name}. ")
 
 
 def get_eval_loader(cfg, logger, debug, **kwargs):
-    if "Shenzhen_Hospital" in cfg.dataset.name:
-        return ShenzhenEvalDataLoader(cfg, logger, debug, **kwargs)
-    elif cfg.dataset.name == "TriALS":
-        return TriALSEvalDataLoader(cfg, logger, debug, **kwargs)
-    elif cfg.dataset.name == "Generic":
-        return GenericEvalDataLoader(cfg, logger, debug, **kwargs)
-    else:
-        raise ValueError(f"Unsupported dataset: {cfg.dataset.name}")
+    if cfg.dataset.name == "Shenzhen_Hospital_Dynamic":
+        if cfg.task == "Classification":
+            return ShenzhenClsEvalDataLoaderDyn(cfg, logger, debug, **kwargs)
+        elif cfg.task == "Segmentation":
+            return ShenzhenSegEvalDataLoaderDyn(cfg, logger, debug, **kwargs)
+    if cfg.dataset.name == "Shenzhen_Hospital" and cfg.task == "Segmentation":
+            return ShenzhenSegEvalDataLoader(cfg, logger, debug, **kwargs)
+    if cfg.dataset.name == "TriALS" and cfg.task == "Segmentation":
+        return TriALSSegEvalDataLoader(cfg, logger, debug, **kwargs)
+    raise ValueError(f"Unsupported task: {cfg.task} or dataset: {cfg.dataset.name}. ")

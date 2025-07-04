@@ -52,6 +52,7 @@ class DefaultInitTransformsd(TransformsBundle):
             missing_keys_handler: Optional[Callable] = None,
             image_only: bool = True,
             resample_labels_to_match_images: bool = False,
+            labels_resampling_mode: str = "nearest",
             intensity_range: Sequence[float] | None = None,
             zscore_normalize: bool = False,
             log_stats: bool | str = False,
@@ -63,6 +64,7 @@ class DefaultInitTransformsd(TransformsBundle):
         self.missing_keys_handler = missing_keys_handler
         self.image_only = image_only
         self.resample_labels_to_match_images = resample_labels_to_match_images
+        self.labels_resampling_mode = labels_resampling_mode
         self.image_keys = [k for k in self.keys if k not in self.label_keys]
         if self.resample_labels_to_match_images and len(self.image_keys) > 1:
             warnings.warn(
@@ -75,7 +77,7 @@ class DefaultInitTransformsd(TransformsBundle):
 
     def get_transforms(self):
         interpolation_mode = 'bilinear' if self.resample_labels_to_match_images else \
-            [('bilinear', 'nearest')[k in self.label_keys] for k in self.keys]
+            [('bilinear', self.labels_resampling_mode)[k in self.label_keys] for k in self.keys]
         # If resample_labels_to_match_images is True, skip adjusting the orientation and spacing of labels
         # and resample labels directly to match the first image (after adjusting images orientation and spacing).
         # The final result is not exactly the same, but it's a reasonably close.
@@ -94,7 +96,7 @@ class DefaultInitTransformsd(TransformsBundle):
                 pixdim=self.spacing, mode=interpolation_mode
             ) if self.spacing is not None else None,
             mt.ResampleToMatchd(
-                keys=self.label_keys, key_dst=self.image_keys[0], mode='nearest'
+                keys=self.label_keys, key_dst=self.image_keys[0], mode=self.labels_resampling_mode
             ) if self.resample_labels_to_match_images else None,
             mt.ScaleIntensityRanged(
                 keys=self.image_keys, a_min=self.intensity_range[0], a_max=self.intensity_range[1],

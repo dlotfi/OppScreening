@@ -50,7 +50,7 @@ class TriALSBaseDataLoader(PartitionedDataLoader, ABC):
         return data
 
 
-class TriALSTrainDataLoader(TriALSBaseDataLoader):
+class TriALSSegTrainDataLoader(TriALSBaseDataLoader):
     def __init__(self, cfg, logger, seed, debug=False):
         super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split="TRAIN")
 
@@ -65,7 +65,7 @@ class TriALSTrainDataLoader(TriALSBaseDataLoader):
                 label_keys=roi_keys,
                 spacing=self.cfg.preprocess.spacing,
                 orientation=self.cfg.preprocess.orientation,
-                resample_labels_to_match_images=True,
+                resample_labels_to_match_images=False,  # They should have the same spacings
                 image_only=not self.debug,
                 intensity_range=self.cfg.preprocess.intensity_range,
                 zscore_normalize=self.cfg.preprocess.zscore_normalize,
@@ -145,26 +145,18 @@ class TriALSTrainDataLoader(TriALSBaseDataLoader):
             mt.RandGaussianNoised(keys='image', mean=0, std=0.01, prob=0.5),
             mt.RandGaussianSmoothd(
                 keys='image', sigma_x=(0, 0.5), sigma_y=(0, 0.5), sigma_z=(0, 0.5), prob=0.2),
-            # Create a global label for each patch based on the mask
-            t.BinaryMaskToGlobalLabeld(
-                keys='mask',
-                output_postfix='_label',
-                threshold=self.cfg.train.patch_fg_threshold,
-                category_key='category'
-            ),
-            t.RenameItemsd(mappings={'mask_label': 'label'}),
             # DEBUGGING: Save the images and masks for debugging purposes
             t.SafeSaveImaged(
                 keys=keys,
                 output_dir=os.path.join(self.cfg.run_dir, "train_saved_samples"),
                 suffix=get_key
             ) if self.debug else None,
-            t.DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not self.debug)
+            t.DefaultFinalTransformsd(keys=['image', 'mask'], cleanup_keys=not self.debug)
         ]
         return transforms
 
 
-class TriALSEvalDataLoader(TriALSBaseDataLoader):
+class TriALSSegEvalDataLoader(TriALSBaseDataLoader):
     def __init__(self, cfg, logger, debug=False, keep_meta=False, split="TEST"):
         super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=split)
 
@@ -178,7 +170,7 @@ class TriALSEvalDataLoader(TriALSBaseDataLoader):
                 label_keys=roi_keys,
                 spacing=self.cfg.preprocess.spacing,
                 orientation=self.cfg.preprocess.orientation,
-                resample_labels_to_match_images=True,
+                resample_labels_to_match_images=False,  # They should have the same spacings
                 image_only=not (self.debug or self.keep_meta),
                 intensity_range=self.cfg.preprocess.intensity_range,
                 zscore_normalize=self.cfg.preprocess.zscore_normalize,
@@ -198,14 +190,13 @@ class TriALSEvalDataLoader(TriALSBaseDataLoader):
             mt.CropForegroundd(
                 keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True
             ) if self.cfg.preprocess.crop_roi else None,
-            t.RenameItemsd(mappings={'category': 'label'}),
             # DEBUGGING: Save images and masks for debugging purposes
             t.SafeSaveImaged(
                 keys=keys,
                 output_dir=os.path.join(self.cfg.run_dir, "eval_saved_samples"),
                 suffix=get_key
             ) if self.debug else None,
-            t.DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not self.debug)
+            t.DefaultFinalTransformsd(keys=['image', 'mask'], cleanup_keys=not self.debug)
         ]
         return transforms
 
@@ -250,8 +241,8 @@ def test_TriALSDataLoader():
     })
 
     logger = setup_logger(name="TestTriALSDataLoader", output="runs/loader_log.txt", debug=True)
-    train_loader = TriALSTrainDataLoader(cfg, logger, seed=0, debug=True)
-    eval_loader = TriALSEvalDataLoader(cfg, logger, debug=True)
+    train_loader = TriALSSegTrainDataLoader(cfg, logger, seed=0, debug=True)
+    eval_loader = TriALSSegEvalDataLoader(cfg, logger, debug=True)
     print("Train data loader ....")
     with WorkflowProfiler(TraceObjectsOnly(train_loader.transforms)) as wp:
         for _ in train_loader:
