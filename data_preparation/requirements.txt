@@ -3,3 +3,4 @@ pydicom
 nibabel
 pandas
 tqdm
+SimpleITK-SimpleElastix
