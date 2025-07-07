@@ -37,6 +37,7 @@ class CheckpointSaver:
         if hasattr(model, 'load_from'):
             self.logger.info("Using custom load_from method for model.")
             model.load_from(checkpoint)
+            checkpoint.pop('state_dict', None)
             return
         # Remove 'module.' prefix from state_dict keys if exists
         state_dict = checkpoint.pop('state_dict', checkpoint)

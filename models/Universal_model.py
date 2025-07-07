@@ -50,7 +50,8 @@ class Universal_model(nn.Module):
         self.class_num = out_channels
 
     def load_from(self, weights):
-        model_dict_to_load = weights["net"]
+        print("weights keys:", weights.keys())
+        model_dict_to_load = weights["state_dict"] if "state_dict" in weights else weights["net"]
         current_model_dict = self.state_dict()
         store_dict = {}
         mismatched_keys = []

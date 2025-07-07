@@ -8,14 +8,14 @@ from monai.transforms import SaveImaged
 
 from data import get_eval_loader
 from engine import DefaultEvaluator, AUROCMetric, ConfMatMetric
-from patch_aggregator import PatchAggregator
+from prob_aggregator import ProbabilityAggregator
 from utils import sliding_patch_inference, get_filename_from_meta, name_with_key_formatter
 
 
 class ClsEvaluator(DefaultEvaluator):
     def __init__(self, cfg, debug: bool, output_results: bool, **kwargs):
         super().__init__(cfg, debug, output_results, **kwargs)
-        self.patch_aggregator = PatchAggregator(cfg.eval.patch_aggregator)
+        self.prob_aggregator = ProbabilityAggregator(cfg.eval.prob_aggregator)
 
     @classmethod
     def build_eval_loader(cls, cfg, logger, debug):
@@ -42,12 +42,6 @@ class ClsEvaluator(DefaultEvaluator):
             inputs.sum(dim=all_except_batch) / input_volume, self.cfg.eval.sw_patch_fg_threshold)  # Shape: (B*b)
         p_labels = p_labels.view(labels.size(0), -1) * labels  # Shape: (B, b)
         return p_labels.view(-1)  # Shape: (B*b)
-
-    def _predict_patch(self, inputs):
-        # Assuming inputs are volume patches of shape: (B*b, C, h, w, d)
-        # where b = sliding window batch size, C = number of input channels, and h, w, d = patch dimensions
-        logits = self.model(inputs)
-        return logits  # Shape: (B*b, N)
 
     def _save_batch_results(self, batch_data, patch_labels, patch_probs, volume_probs):
 
@@ -127,7 +121,7 @@ class ClsEvaluator(DefaultEvaluator):
                 inputs=images,
                 roi_size=self.cfg.eval.sw_patch_size,
                 sw_batch_size=self.cfg.eval.sw_batch_size,
-                predictor=self._predict_patch,
+                predictor=self.model,
                 overlap=self.cfg.eval.sw_overlap
             )  # Shape: (B, H_p, W_p, D_p, N), where N = number of classes
 
@@ -147,7 +141,7 @@ class ClsEvaluator(DefaultEvaluator):
             patch_preds = F.one_hot(patch_preds, num_classes=num_classes)  # Shape: (B, H_p, W_p, D_p, N)
             patch_labels = F.one_hot(patch_labels, num_classes=num_classes)  # Shape: (B, H_p, W_p, D_p, N)
 
-            volume_probs = self.patch_aggregator.get_volume_probs(patch_probs)  # Shape: (B, N)
+            volume_probs = self.prob_aggregator.get_aggregated_probs(patch_probs)  # Shape: (B, N)
             volume_preds = torch.argmax(volume_probs, dim=1)  # Shape: (B)
             volume_preds = F.one_hot(volume_preds, num_classes=num_classes)  # Shape: (B, N)
             labels = F.one_hot(labels, num_classes=num_classes)  # Shape: (B, N)
@@ -168,3 +162,4 @@ class ClsEvaluator(DefaultEvaluator):
 
         if self.output_results:
             self._save_batch_results(batch_data, patch_labels, patch_probs, volume_probs)
+

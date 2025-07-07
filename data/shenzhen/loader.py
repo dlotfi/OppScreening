@@ -116,13 +116,14 @@ class ShenzhenSegEvalDataLoader(ShenzhenBaseDataLoader):
             ) if self.cfg.preprocess.crop_roi else None,
             # Multiply 'mask' by 'category' to create a class-specific mask
             MultiplyMaskByCatd(mask_key='mask', category_key='category'),
+            t.RenameItemsd(mappings={'category': 'label'}),
             # DEBUGGING: Save images and masks for debugging purposes
             t.SafeSaveImaged(
                 keys=keys,
                 output_dir=os.path.join(self.cfg.run_dir, "eval_saved_samples"),
                 suffix=get_key
             ) if self.debug else None,
-            t.DefaultFinalTransformsd(keys=['image', 'mask'], cleanup_keys=not self.debug)
+            t.DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not self.debug)
         ]
         return transforms
 
@@ -206,13 +207,14 @@ class ShenzhenSegTrainDataLoader(ShenzhenBaseDataLoader):
                 keys='image', sigma_x=(0, 0.5), sigma_y=(0, 0.5), sigma_z=(0, 0.5), prob=0.2),
             # Multiply 'mask' by 'category' to create a class-specific mask
             MultiplyMaskByCatd(mask_key='mask', category_key='category'),
+            t.RenameItemsd(mappings={'category': 'label'}),
             # DEBUGGING: Save the images and masks for debugging purposes
             t.SafeSaveImaged(
                 keys=keys,
                 output_dir=os.path.join(self.cfg.run_dir, "train_saved_samples"),
                 suffix=get_key
             ) if self.debug else None,
-            t.DefaultFinalTransformsd(keys=['image', 'mask'], cleanup_keys=not self.debug)
+            t.DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not self.debug)
         ]
         return transforms
 
