@@ -31,7 +31,7 @@ class SegEvaluator(DefaultEvaluator):
             AUROCMetric(name="AUROC", category_names=category_names),
         ]
 
-    def _save_batch_results(self, batch_data, volume_probs_seg, volume_probs_cls):
+    def _save_batch_results(self, batch_data, volume_probs_seg, volume_probs_cls, save_soft_masks=True):
         output_dir = os.path.join(self.cfg.run_dir, "results")
         os.makedirs(output_dir, exist_ok=True)
         csv_path = os.path.join(output_dir, 'volume_preds.csv')
@@ -56,20 +56,24 @@ class SegEvaluator(DefaultEvaluator):
             output_name_formatter=name_with_key_formatter,
             separate_folder=False,
             print_log=False,
-            mode='nearest'
+            mode='bilinear' if save_soft_masks else 'nearest'
         )
 
         rows = []
         for i in range(batch_size):
             meta_dict_img = dict(batch_data['image'][i].meta)
-            # Get all predicted class masks except background (index 0)
+            # Get all predicted class predictions except background (index 0)
             # Convert to regular Tensors (no embedded meta), otherwise saver will ignore provided metadata.
-            pred_tensor = torch.Tensor(post_pred(volume_probs_seg[i])[1:])
+            pred_tensor = torch.Tensor(volume_probs_seg[i][1:]) if save_soft_masks else \
+                torch.Tensor(post_pred(volume_probs_seg[i])[1:])
             # Create a dictionary with all class predictions and their meta dicts
             sample_dict = {}
             for c, cat_name in enumerate(category_names[1:], start=1):
                 sample_dict[f"pred_{c}"] = pred_tensor[c - 1:c]
-                sample_dict[f"pred_{c}_meta_dict"] = {**meta_dict_img, "key": f"{cat_name}_pred"}
+                sample_dict[f"pred_{c}_meta_dict"] = {
+                    **meta_dict_img,
+                    "key": f"{cat_name}_prob" if save_soft_masks else f"{cat_name}_pred"
+                }
             saver(sample_dict)
 
             filename = os.path.basename(get_filename_from_meta(meta_dict_img))
