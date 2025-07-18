@@ -12,11 +12,11 @@ from .Unet import UNet3D
 
 class Universal_model(nn.Module):
     def __init__(
-        self, out_channels, encoding = 'rand_embedding'):
+        self, out_channels, in_channels=1, encoding = 'rand_embedding'):
         # encoding: rand_embedding or word_embedding
         super().__init__()
 
-        self.backbone = UNet3D()
+        self.backbone = UNet3D(in_channels=in_channels)
         self.precls_conv = nn.Sequential(
             nn.GroupNorm(16, 64),
             nn.ReLU(inplace=True),
@@ -50,7 +50,6 @@ class Universal_model(nn.Module):
         self.class_num = out_channels
 
     def load_from(self, weights):
-        print("weights keys:", weights.keys())
         model_dict_to_load = weights["state_dict"] if "state_dict" in weights else weights["net"]
         current_model_dict = self.state_dict()
         store_dict = {}
@@ -58,8 +57,13 @@ class Universal_model(nn.Module):
         for key, value_to_load in model_dict_to_load.items():
             processed_key = key.replace("module.", "")
             if processed_key in current_model_dict:
-                if value_to_load.shape == current_model_dict[processed_key].shape:
+                value_in_model = current_model_dict[processed_key]
+                if value_to_load.shape == value_in_model.shape:
                     store_dict[processed_key] = value_to_load
+                elif processed_key == "backbone.down_tr64.ops.0.conv1.weight" and \
+                     value_to_load.shape[1] == 1 and value_in_model.shape[1] > 1:
+                    print(f"Repeating weights for {processed_key} from {value_to_load.shape} to {value_in_model.shape}")
+                    store_dict[processed_key] = value_to_load.repeat(1, value_in_model.shape[1], 1, 1, 1)
                 else:
                     mismatched_keys.append(processed_key)
             else:

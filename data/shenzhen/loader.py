@@ -40,7 +40,8 @@ class ShenzhenBaseDataLoader(PartitionedDataLoader, ABC):
         ct_dir = os.path.join(data_dir, self.cfg.dataset.ct_dir or "CTs")
         roi_dir = os.path.join(data_dir, self.cfg.dataset.roi_dir or "ROIs")
         crop_roi_dir = os.path.join(data_dir, self.cfg.dataset.crop_roi_dir or "Crop_ROIs")
-        image_postfix = self.cfg.dataset.image_postfix or ""
+        image_postfix = self.cfg.dataset.image_postfix
+        crop_roi_postfix = self.cfg.dataset.crop_roi_postfix or ""
         label_postfix = self.cfg.dataset.label_postfix or ""
         categories = self.cfg.dataset.categories
         crop_roi = self.cfg.preprocess.crop_roi
@@ -50,13 +51,17 @@ class ShenzhenBaseDataLoader(PartitionedDataLoader, ABC):
         for _, row in data_df.iterrows():
             if self.split != row["Split"]:
                 continue
+            if isinstance(image_postfix, list):
+                image_path = [f'{ct_dir}/{row["ExaminationNo"]}{p}.nii.gz' for p in image_postfix]
+            else:
+                image_path = f'{ct_dir}/{row["ExaminationNo"]}{image_postfix or ""}.nii.gz'
             data_item = {
-                "image": f'{ct_dir}/{row["ExaminationNo"]}{image_postfix}.nii.gz',
+                "image": image_path,
                 "mask": f'{roi_dir}/{row["ExaminationNo"]}{label_postfix}.nii.gz' \
                     if not pd.isna(row["ROIs"]) else None,
                 "category": categories.index(row["Category"])
                     if not binary_category else int(categories.index(row["Category"]) > 0),
-                "crop_roi": f'{crop_roi_dir}/{row["ExaminationNo"]}{image_postfix}.nii.gz' if crop_roi else None,
+                "crop_roi": f'{crop_roi_dir}/{row["ExaminationNo"]}{crop_roi_postfix}.nii.gz' if crop_roi else None,
             }
             data.append(data_item)
         self._log_category_stats(data, self.category_names, self.logger)
@@ -78,7 +83,9 @@ class ShenzhenBaseDataLoader(PartitionedDataLoader, ABC):
             raise ValueError(f"Expected only 'mask' to be missing, but got: {missing_keys}")
         image = data["image"]
         meta = {MetaKeys.ORIGINAL_CHANNEL_DIM: float('nan')}
-        data["mask"] = MetaTensor(torch.zeros_like(image), affine=image.affine, meta=meta)
+        data["mask"] = MetaTensor(
+            torch.zeros_like(image) if image.ndim == 3 else torch.zeros_like(image[0]),
+            affine=image.affine, meta=meta)
 
 
 class ShenzhenSegEvalDataLoader(ShenzhenBaseDataLoader):
