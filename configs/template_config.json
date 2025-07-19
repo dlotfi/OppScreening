@@ -2,13 +2,13 @@
     "seed": 42,
     "deterministic_algorithms": true,
     "run_dir": "DIRECTORY_TO_SAVE_LOGS_AND_RESULTS (OPTIONAL)",
-    "task": "Classification",  // "Classification", "Segmentation", "Registration"
+    "task": "Classification",  // "Classification", "Segmentation"
     "dataset": {
         "name": "DATASET_NAME",
         "data_dir": "ROOT_DIR_OF_DATASET",
         "metadata_path": "PATH_TO_METADATA_CSV_FILE",
         "categories": ["Normal", "PDAC", "Cystadenoma", "PNET", "SPT", "IPMN", "Other"],
-        "image_postfix": "P"  // If want to load post contrast (A, P, or D) CTs (OPTIONAL)
+        "image_postfix": null  // ("", "A", "P", or "D") or a list of postfixes (OPTIONAL)
     },
     "model": {
         "name": "ARCHITECTURE_NAME",
@@ -51,7 +51,7 @@
     "eval": {
         "binary_category": false,  // If true, the data will be treated as a binary classification problem during evaluation
         "prob_aggregator": {
-            "name": "avg"  // "avg", "max", "top-k" (k: int), "majority" (fraction_threshold: float), "noisy-or"
+            "name": "avg"  // "avg", "max", "top-k" (k: int), "majority", "noisy-or", "thresholding" (threshold: float | list[float]), "power-mean" (p: float), "log-sum-exp" (r: float)
         },
         "split": "VAL", // "VAL", "TEST"
         "batch_size": null,  // If null, batch_size will be the same as world_size (if the size of samples are different, batch_size should be always set to wolrd_size)

@@ -18,6 +18,7 @@ class SegTrainer(ClsTrainer):
     def get_train_batch_stats(self, batch_data):
         return DefaultTrainer.get_train_batch_stats(self, batch_data)
 
+    @classmethod
     def format_stats_for_log(cls, stats_list):
         return DefaultTrainer.format_stats_for_log(stats_list)
 

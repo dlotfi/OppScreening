@@ -1,5 +1,6 @@
 import json
 import os
+from copy import deepcopy
 
 from easydict import EasyDict
 
@@ -20,7 +21,18 @@ class DefaultEasyDict(EasyDict):
         return self._default
 
     def __getattr__(self, key):
+        # Prevent recursion issues with deepcopy
+        if key.startswith('__') and key.endswith('__'):
+            raise AttributeError(key)
         return self.get(key, self._default)
+
+    def __deepcopy__(self, memo):
+        cls = self.__class__
+        result = cls(default=self._default)
+        memo[id(self)] = result
+        for k, v in self.items():
+            result[deepcopy(k, memo)] = deepcopy(v, memo)
+        return result
 
     def to_dict(self):
         """Return a JSON-serializable dictionary without the _default key."""
