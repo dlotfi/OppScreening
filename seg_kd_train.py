@@ -52,7 +52,7 @@ class SegKDTrainer(SegTrainer):
 
     @classmethod
     def build_kd_loss(cls, cfg):
-        return build_loss(cfg.train.kd_loss)
+        return build_loss(cfg.train.kd_loss, cfg.deterministic_algorithms)
 
     def train_batch(self, batch_data):
         self.model.train()

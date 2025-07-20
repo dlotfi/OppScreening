@@ -62,7 +62,7 @@ class DefaultEvaluator:
 
     @classmethod
     def build_loss(cls, cfg):
-        return build_loss(cfg.loss)
+        return build_loss(cfg.loss, cfg.deterministic_algorithms)
 
     @classmethod
     def build_metrics(cls, cfg, category_names: List[str]) -> List[MetricBase]:

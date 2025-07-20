@@ -54,7 +54,10 @@ def build_model(model_cfg, deterministic_algorithms):
             out_channels=num_classes,
             encoding='word_embedding'
         )
-        # todo: add deterministic algorithms support for SuPreM_Universal_UNet
+        if deterministic_algorithms:
+            for name, module in unet.backbone.named_children():
+                if 'down_tr' in name and hasattr(module, 'maxpool'):
+                    module.maxpool = DeterministicPool3d(kernel_size=2, stride=2, padding=0, pool_type='max')
         return unet
     elif model_name == 'swinunetr':
         swin_unetr = SwinUNETR(
