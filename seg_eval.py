@@ -31,10 +31,12 @@ class SegEvaluator(DefaultEvaluator):
             AUROCMetric(name="AUROC", category_names=category_names),
         ]
 
-    def _save_batch_results(self, batch_data, volume_probs_seg, volume_probs_cls, save_soft_masks=True):
+    def _save_batch_results(self, batch_data, volume_probs_seg, volume_probs_cls,
+                            save_extra_keys=('image', 'mask')):
         output_dir = os.path.join(self.cfg.run_dir, "results")
         os.makedirs(output_dir, exist_ok=True)
         csv_path = os.path.join(output_dir, 'volume_preds.csv')
+        save_extra_keys = [key for key in save_extra_keys or [] if key in batch_data]
 
         # Post-processing for saving: convert to discrete masks and move to CPU
         post_pred = AsDiscrete(argmax=True, to_onehot=self.cfg.model.num_classes)
@@ -45,7 +47,11 @@ class SegEvaluator(DefaultEvaluator):
         assert num_classes == len(category_names), \
             f"Number of classes ({num_classes}) does not match number of categories ({len(category_names)})"
 
-        saver_keys = [f"pred_{c}" for c in range(1, num_classes)]
+        saver_keys = []
+        for c in range(1, num_classes):
+            saver_keys.extend([f"prob_{c}", f"pred_{c}"])
+        saver_keys.extend(save_extra_keys)
+
         saver = SaveImaged(
             keys=saver_keys,
             meta_keys=None,
@@ -55,8 +61,7 @@ class SegEvaluator(DefaultEvaluator):
             output_ext=".nii.gz",
             output_name_formatter=name_with_key_formatter,
             separate_folder=False,
-            print_log=False,
-            mode='bilinear' if save_soft_masks else 'nearest'
+            print_log=False
         )
 
         rows = []
@@ -64,16 +69,32 @@ class SegEvaluator(DefaultEvaluator):
             meta_dict_img = dict(batch_data['image'][i].meta)
             # Get all predicted class predictions except background (index 0)
             # Convert to regular Tensors (no embedded meta), otherwise saver will ignore provided metadata.
-            pred_tensor = torch.Tensor(volume_probs_seg[i][1:]) if save_soft_masks else \
-                torch.Tensor(post_pred(volume_probs_seg[i])[1:])
+            prob_tensor = torch.Tensor(volume_probs_seg[i][1:])
+            pred_tensor = torch.Tensor(post_pred(volume_probs_seg[i])[1:])
+
             # Create a dictionary with all class predictions and their meta dicts
             sample_dict = {}
             for c, cat_name in enumerate(category_names[1:], start=1):
+                # Soft mask (probabilities)
+                sample_dict[f"prob_{c}"] = prob_tensor[c - 1:c]
+                sample_dict[f"prob_{c}_meta_dict"] = {
+                    **meta_dict_img,
+                    "key": f"{cat_name}_prob"
+                }
+                # Hard mask (predictions)
                 sample_dict[f"pred_{c}"] = pred_tensor[c - 1:c]
                 sample_dict[f"pred_{c}_meta_dict"] = {
                     **meta_dict_img,
-                    "key": f"{cat_name}_prob" if save_soft_masks else f"{cat_name}_pred"
+                    "key": f"{cat_name}_pred"
                 }
+
+            for key in save_extra_keys:
+                sample_dict[key] = torch.Tensor(batch_data[key][i])
+                sample_dict[f"{key}_meta_dict"] = {
+                    **meta_dict_img,
+                    "key": key
+                }
+
             saver(sample_dict)
 
             filename = os.path.basename(get_filename_from_meta(meta_dict_img))
