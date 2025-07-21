@@ -3,11 +3,11 @@ from copy import deepcopy
 
 import torch
 
-from engine import default_argument_parser, launch
+from engine import parse_args_and_launch
 from models import build_model
 from seg_train import SegTrainer
 from engine.losses import build_loss
-from data import get_train_loader, get_eval_loader
+from data import get_train_loader
 from utils import average_stats, load_config
 
 
@@ -83,27 +83,11 @@ class SegKDTrainer(SegTrainer):
 
 def main(args):
     cfg = load_config(args.config_file, args.opts)
-
-    if args.eval_only:
-        raise NotImplementedError("Evaluation is not implemented for SegKDTrainer. Use SegTrainer instead.")
-
     trainer = SegKDTrainer(cfg, args.debug)
     trainer.logger.log_params(cfg, args)
     trainer.resume_or_load(ckpt_path=args.ckpt_path, resume=args.resume)
     trainer.train()
 
 
-def invoke_main() -> None:
-    args = default_argument_parser().parse_args()
-    launch(
-        main,
-        args.num_gpus,
-        num_machines=args.num_machines,
-        machine_rank=args.machine_rank,
-        dist_url=args.dist_url,
-        args=(args,),
-    )
-
-
 if __name__ == "__main__":
-    invoke_main()  # pragma: no cover
+    parse_args_and_launch(main)  # pragma: no cover

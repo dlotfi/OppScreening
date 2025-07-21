@@ -56,7 +56,6 @@ Run on multiple machines:
         default=None,
         help="Path to the checkpoint file to resume from."
     )
-    parser.add_argument("--eval-only", action="store_true", help="perform evaluation only")
     parser.add_argument("--num-gpus", type=int, default=1, help="number of gpus *per machine*")
     parser.add_argument("--num-machines", type=int, default=1, help="total number of machines")
     parser.add_argument(

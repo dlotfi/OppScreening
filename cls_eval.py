@@ -7,9 +7,9 @@ import torch.nn.functional as F
 from monai.transforms import SaveImaged
 
 from data import get_eval_loader
-from engine import DefaultEvaluator, AUROCMetric, ConfMatMetric
+from engine import DefaultEvaluator, AUROCMetric, ConfMatMetric, parse_args_and_launch
 from prob_aggregator import ProbabilityAggregator
-from utils import sliding_patch_inference, get_filename_from_meta, name_with_key_formatter
+from utils import sliding_patch_inference, get_filename_from_meta, name_with_key_formatter, load_config
 
 
 class ClsEvaluator(DefaultEvaluator):
@@ -163,3 +163,13 @@ class ClsEvaluator(DefaultEvaluator):
         if self.output_results:
             self._save_batch_results(batch_data, patch_labels, patch_probs, volume_probs)
 
+
+def main(args):
+    cfg = load_config(args.config_file, args.opts)
+    evaluator = ClsEvaluator(cfg, args.debug, output_results=True, ckpt_path=args.ckpt_path)
+    evaluator.logger.log_params(cfg, args)
+    evaluator.evaluate()
+
+
+if __name__ == "__main__":
+    parse_args_and_launch(main)  # pragma: no cover

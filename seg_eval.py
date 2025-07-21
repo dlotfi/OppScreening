@@ -7,9 +7,9 @@ from monai.transforms import SaveImaged, AsDiscrete
 from monai.data import decollate_batch
 
 from data import get_eval_loader
-from engine import DefaultEvaluator, DiceScoreMetric, ConfMatMetric, AUROCMetric
+from engine import DefaultEvaluator, DiceScoreMetric, ConfMatMetric, AUROCMetric, parse_args_and_launch
 from prob_aggregator import ProbabilityAggregator
-from utils import name_with_key_formatter, get_filename_from_meta
+from utils import name_with_key_formatter, get_filename_from_meta, load_config
 import pandas as pd
 
 
@@ -136,3 +136,14 @@ class SegEvaluator(DefaultEvaluator):
 
             if self.output_results:
                 self._save_batch_results(batch_data, volume_probs_seg, volume_probs_cls)
+
+
+def main(args):
+    cfg = load_config(args.config_file, args.opts)
+    evaluator = SegEvaluator(cfg, args.debug, output_results=True, ckpt_path=args.ckpt_path)
+    evaluator.logger.log_params(cfg, args)
+    evaluator.evaluate()
+
+
+if __name__ == "__main__":
+    parse_args_and_launch(main)  # pragma: no cover

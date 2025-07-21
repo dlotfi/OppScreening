@@ -4,9 +4,11 @@ from datetime import timedelta
 import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
+
+from engine import default_argument_parser
 from utils import comm
 
-__all__ = ["DEFAULT_TIMEOUT", "launch"]
+__all__ = ["DEFAULT_TIMEOUT", "launch", "parse_args_and_launch"]
 
 DEFAULT_TIMEOUT = timedelta(minutes=30)
 
@@ -132,3 +134,15 @@ def _distributed_worker(
     finally:
         # Clean up the process group after the main function completes
         dist.destroy_process_group()
+
+
+def parse_args_and_launch(main_func) -> None:
+    args = default_argument_parser().parse_args()
+    launch(
+        main_func,
+        args.num_gpus,
+        num_machines=args.num_machines,
+        machine_rank=args.machine_rank,
+        dist_url=args.dist_url,
+        args=(args,),
+    )

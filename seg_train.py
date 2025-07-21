@@ -1,6 +1,5 @@
-from data import get_train_loader
-from engine import default_argument_parser, launch, DefaultTrainer
-from seg_evaluator import SegEvaluator
+from engine import DefaultTrainer, parse_args_and_launch
+from seg_eval import SegEvaluator
 from cls_train import ClsTrainer
 from utils import load_config
 
@@ -25,30 +24,11 @@ class SegTrainer(ClsTrainer):
 
 def main(args):
     cfg = load_config(args.config_file, args.opts)
-
-    if args.eval_only:
-        evaluator = SegEvaluator(cfg, args.debug, output_results=True, ckpt_path=args.ckpt_path)
-        evaluator.logger.log_params(cfg, args)
-        evaluator.evaluate()
-        return
-
     trainer = SegTrainer(cfg, args.debug)
     trainer.logger.log_params(cfg, args)
     trainer.resume_or_load(ckpt_path=args.ckpt_path, resume=args.resume)
     trainer.train()
 
 
-def invoke_main() -> None:
-    args = default_argument_parser().parse_args()
-    launch(
-        main,
-        args.num_gpus,
-        num_machines=args.num_machines,
-        machine_rank=args.machine_rank,
-        dist_url=args.dist_url,
-        args=(args,),
-    )
-
-
 if __name__ == "__main__":
-    invoke_main()  # pragma: no cover
+    parse_args_and_launch(main)  # pragma: no cover
