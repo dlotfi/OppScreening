@@ -36,13 +36,19 @@ class DefaultEasyDict(EasyDict):
 
     def to_dict(self):
         """Return a JSON-serializable dictionary without the _default key."""
+
+        def _convert(o):
+            if isinstance(o, DefaultEasyDict):
+                return o.to_dict()
+            if isinstance(o, (list, tuple)):
+                return [_convert(v) for v in o]
+            return o
+
         result = {}
         for key, value in self.items():
-            if key not in {'_default', 'to_dict'}:
-                if isinstance(value, DefaultEasyDict):
-                    result[key] = value.to_dict()
-                else:
-                    result[key] = value
+            if key == '_default' or callable(value):
+                continue
+            result[key] = _convert(value)
         return result
 
 

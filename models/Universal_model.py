@@ -120,8 +120,8 @@ class Universal_model(nn.Module):
                 x = F.relu(x)
         return x
 
-    def forward(self, x_in):
-        dec4, out = self.backbone(x_in)
+    def forward(self, x_in, return_features=False):
+        dec4, feat_out = self.backbone(x_in)
 
         if self.encoding == 'rand_embedding':
             task_encoding = self.organ_embedding.weight.unsqueeze(2).unsqueeze(2).unsqueeze(2)
@@ -137,7 +137,7 @@ class Universal_model(nn.Module):
             params = self.controller(x_cond)
             params.squeeze_(-1).squeeze_(-1).squeeze_(-1)
             
-            head_inputs = self.precls_conv(out[i].unsqueeze(0))
+            head_inputs = self.precls_conv(feat_out[i].unsqueeze(0))
             head_inputs = head_inputs.repeat(self.class_num,1,1,1,1)
             N, _, D, H, W = head_inputs.size()
             head_inputs = head_inputs.reshape(1, -1, D, H, W)
@@ -149,4 +149,6 @@ class Universal_model(nn.Module):
         
         out = torch.cat(logits_array,dim=0)
         # print(out.shape)
+        if return_features:
+            return out, feat_out
         return out

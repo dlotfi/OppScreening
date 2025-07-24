@@ -15,7 +15,7 @@ class SegKDTrainer(SegTrainer):
     def __init__(self, cfg, debug, **kwargs):
         super().__init__(cfg, debug, **kwargs)
         self.teacher_model = self.build_teacher_model(cfg).to(self.device)
-        self.kd_criterion = self.build_kd_loss(cfg).to(self.device)
+        self.kd_criterion = KDLosses(cfg, self.device)
         # Load teacher model weights
         self.checkpoint_saver.load(cfg.teacher.weights_path, self.teacher_model, just_model_state=True)
         self.teacher_model.eval()
@@ -37,22 +37,19 @@ class SegKDTrainer(SegTrainer):
     def format_stats_for_log(cls, stats_list):
         stats = average_stats(stats_list)
         stats_log = super().format_stats_for_log(stats_list)
-        stats_log += f"Loss Seg: {stats['loss_seg']:.5f} Loss KD: {stats['loss_kd']:.5f} "
+        for stat_name, stat_val in stats.items():
+            if stat_name.startswith('loss_'):
+                stats_log += f" {stat_name}: {stat_val:.5f}"
         return stats_log
 
     @classmethod
     def get_stats_to_write(cls, stats_list):
         stats = average_stats(stats_list)
         stats_to_write = super().get_stats_to_write(stats_list)
-        stats_to_write.extend([
-            ("loss_seg", stats['loss_seg']),
-            ("loss_kd", stats['loss_kd'])
-        ])
+        stats_to_write.extend(
+            (stat_name, stat_val) for stat_name, stat_val in stats.items() if stat_name.startswith('loss_')
+        )
         return stats_to_write
-
-    @classmethod
-    def build_kd_loss(cls, cfg):
-        return build_loss(cfg.train.kd_loss, cfg.deterministic_algorithms)
 
     def train_batch(self, batch_data):
         self.model.train()
@@ -63,22 +60,54 @@ class SegKDTrainer(SegTrainer):
         teacher_images = batch_data[self.image_key].to(self.device)
         labels = batch_data[self.label_key].to(self.device)
         images = teacher_images[:, :1, ...]  # Use only the first channel for student model
-        with torch.amp.autocast(self.device.type):
-            student_preds = self.model(images)
+        with (torch.amp.autocast(self.device.type)):
+            student_preds, student_feats = self.model(images, return_features=True)
             with torch.no_grad():
-                teacher_preds = self.teacher_model(teacher_images)
+                teacher_preds, teacher_feats = self.teacher_model(teacher_images, return_features=True)
             loss_seg = self.criterion(student_preds, labels)
-            loss_kd = self.kd_criterion(student_preds, teacher_preds)
-            loss = loss_seg + self.kd_criterion.alpha * loss_kd
+            losses_kd, total_loss_kd = self.kd_criterion(
+                student_preds, teacher_preds, student_feats, teacher_feats, labels)
+            loss = loss_seg + total_loss_kd
         self.scaler.scale(loss).backward()
         self.scaler.step(self.optimizer)
         self.scaler.update()
 
         stats = self.get_train_batch_stats(batch_data)
         stats['batch_time'] = time.time() - start
-        stats['loss_kd'] = loss_kd.item()
         stats['loss_seg'] = loss_seg.item()
+        stats.update(KDLosses.get_stats(losses_kd))
         return loss.item(), stats
+
+
+class KDLosses:
+    def __init__(self, cfg, device):
+        kd_loss_cfgs = cfg.train.kd_loss if isinstance(cfg.train.kd_loss, list) else [cfg.train.kd_loss]
+        self.kd_losses = [
+            (loss_cfg.name, build_loss(loss_cfg, cfg.deterministic_algorithms).to(device), loss_cfg.alpha)
+            for loss_cfg in kd_loss_cfgs
+        ]
+
+    def __call__(self, student_preds, teacher_preds, student_feats, teacher_feats, labels):
+        losses = []
+        total_loss = 0.0
+        for loss_name, criterion, alpha in self.kd_losses:
+            loss_val = criterion(
+                student_output=student_preds,
+                teacher_output=teacher_preds,
+                student_feature=student_feats,
+                teacher_feature=teacher_feats,
+                labels=labels
+            )
+            total_loss += loss_val * alpha
+            losses.append((loss_name, loss_val))
+        return losses, total_loss
+
+    @staticmethod
+    def get_stats(losses):
+        stats = {}
+        for loss_name, loss_val in losses:
+            stats[f'loss_{loss_name.lower()}'] = loss_val.item()
+        return stats
 
 
 def main(args):
