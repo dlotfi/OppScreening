@@ -12,7 +12,7 @@ from .Unet import UNet3D
 
 class Universal_model(nn.Module):
     def __init__(
-        self, out_channels, in_channels=1, encoding = 'rand_embedding'):
+        self, out_channels, in_channels=1, encoding = 'rand_embedding', embedding_mapping=None):
         # encoding: rand_embedding or word_embedding
         super().__init__()
 
@@ -42,6 +42,7 @@ class Universal_model(nn.Module):
         self.weight_nums = weight_nums
         self.bias_nums = bias_nums
         self.controller = nn.Conv3d(256+256, sum(weight_nums+bias_nums), kernel_size=1, stride=1, padding=0)
+        self.embedding_mapping = embedding_mapping
         if self.encoding == 'rand_embedding':
             self.organ_embedding = nn.Embedding(out_channels, 256)
         elif self.encoding == 'word_embedding':
@@ -49,28 +50,43 @@ class Universal_model(nn.Module):
             self.text_to_vision = nn.Linear(512, 256)
         self.class_num = out_channels
 
-    def load_from(self, weights):
+    def load_from(self, weights, logger=None):
+        if logger is None:
+            import builtins
+            logger = type('PrintLogger', (), {'info': builtins.print, 'warn': builtins.print})()
         model_dict_to_load = weights["state_dict"] if "state_dict" in weights else weights["net"]
         current_model_dict = self.state_dict()
         store_dict = {}
-        mismatched_keys = []
         for key, value_to_load in model_dict_to_load.items():
             processed_key = key.replace("module.", "")
-            if processed_key in current_model_dict:
+            # Special handling for organ_embedding with embedding_mapping
+            if processed_key == "organ_embedding" and self.embedding_mapping is not None:
+                loaded_embedding = value_to_load
+                target_embedding = current_model_dict[processed_key].clone()
+                unpopulated_indices = set(range(target_embedding.shape[0]))
+                for i, src_idx in enumerate(self.embedding_mapping):
+                    if src_idx == -1:
+                        continue  # Skip if the mapping is -1
+                    unpopulated_indices.discard(i)
+                    target_embedding[i] = loaded_embedding[src_idx]
+                    logger.info(f"Mapping checkpoint's organ_embedding[{src_idx}] -> model's organ_embedding[{i}]")
+                if len(unpopulated_indices) > 0:
+                    logger.info(f"Unmapped indices in organ_embedding: {unpopulated_indices}")
+                store_dict[processed_key] = target_embedding
+            elif processed_key in current_model_dict:
                 value_in_model = current_model_dict[processed_key]
                 if value_to_load.shape == value_in_model.shape:
                     store_dict[processed_key] = value_to_load
                 elif processed_key == "backbone.down_tr64.ops.0.conv1.weight" and \
                      value_to_load.shape[1] == 1 and value_in_model.shape[1] > 1:
-                    print(f"Repeating weights for {processed_key} from {value_to_load.shape} to {value_in_model.shape}")
+                    logger.info(f"Repeating weights for {processed_key} from {value_to_load.shape} to {value_in_model.shape}")
                     store_dict[processed_key] = value_to_load.repeat(1, value_in_model.shape[1], 1, 1, 1)
                 else:
-                    mismatched_keys.append(processed_key)
+                    logger.warn(f"'{processed_key}' was skipped as its size {value_to_load.shape} "
+                                f"did not match model size {value_in_model.shape}.")
             else:
-                print(f"Skipping {processed_key} as it is not found in the current model.")
+                logger.warn(f"'{processed_key}' was skipped as it's not found in the current model.")
         self.load_state_dict(store_dict, strict=False)
-        if mismatched_keys:
-            print("Parameters with mismatched sizes (skipped):", mismatched_keys)
 
     def encoding_task(self, task_id):
         N = task_id.shape[0]

@@ -52,7 +52,8 @@ def build_model(model_cfg, deterministic_algorithms):
         unet = Universal_model(
             in_channels=in_channels,
             out_channels=num_classes,
-            encoding='word_embedding'
+            encoding=model_cfg.encoding or 'word_embedding',
+            embedding_mapping=model_cfg.embedding_mapping
         )
         if deterministic_algorithms:
             for name, module in unet.backbone.named_children():

@@ -1,4 +1,5 @@
 import os
+import inspect
 
 import torch
 
@@ -36,7 +37,12 @@ class CheckpointSaver:
             model = model.module
         if hasattr(model, 'load_from'):
             self.logger.info("Using custom load_from method for model.")
-            model.load_from(checkpoint)
+            # Check if 'logger' is an argument of load_from
+            sig = inspect.signature(model.load_from)
+            if 'logger' in sig.parameters:
+                model.load_from(checkpoint, logger=self.logger)
+            else:
+                model.load_from(checkpoint)
             checkpoint.pop('state_dict', None)
             return
         # Remove 'module.' prefix from state_dict keys if exists
