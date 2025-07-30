@@ -1,3 +1,4 @@
+import _suppress_warnings
 from engine import DefaultTrainer, parse_args_and_launch
 from seg_eval import SegEvaluator
 from cls_train import ClsTrainer

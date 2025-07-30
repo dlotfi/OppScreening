@@ -1,23 +1,13 @@
-import logging
-
+import _suppress_warnings
 import torch
 
 from data import get_eval_loader
 from engine import DefaultTrainer, parse_args_and_launch
 from cls_eval import ClsEvaluator
-from utils import load_config, setup_logger, average_stats
+from utils import load_config, average_stats
 
 
 class ClsTrainer(DefaultTrainer):
-
-    @classmethod
-    def build_logger(cls, cfg):
-        log_filter = logging.Filter()
-        # Suppress MONAI warning:
-        # Num foregrounds 0, Num backgrounds #, unable to generate class balanced samples, setting `pos_ratio` to 0.
-        log_filter.filter = lambda rec: \
-            (rec.levelname != "WARNING" or "Num foregrounds 0," not in rec.getMessage())
-        return setup_logger(cfg.run_dir, name="Train", log_filter=log_filter)
 
     @classmethod
     def build_eval_loader(cls, cfg, logger, debug):
