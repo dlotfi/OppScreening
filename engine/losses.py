@@ -9,7 +9,11 @@ from utils import to_tensor
 def build_loss(loss_cfg, deterministic_algorithms):
     loss_name = loss_cfg.name.lower()
     if loss_name == 'crossentropy':
-        loss_class = DeterministicCrossEntropyLoss if deterministic_algorithms else nn.CrossEntropyLoss
+        if loss_cfg.bce:
+            # BCEWithLogitsLoss supports deterministic
+            loss_class = nn.BCEWithLogitsLoss
+        else:
+            loss_class = DeterministicCrossEntropyLoss if deterministic_algorithms else nn.CrossEntropyLoss
         loss = loss_class(
             weight=to_tensor(loss_cfg.weight),
         )
@@ -17,15 +21,17 @@ def build_loss(loss_cfg, deterministic_algorithms):
         loss = FocalLoss(
             gamma=loss_cfg.gamma or 2.0,
             weight=to_tensor(loss_cfg.weight),
-            use_softmax=True,
-            to_onehot_y=True
+            use_softmax=not loss_cfg.bce,
+            to_onehot_y=not loss_cfg.bce
         )
     elif loss_name == 'crossentropy+dice':
-        loss_class = DeterministicDiceCELoss if deterministic_algorithms else DiceCELoss
+        # MONAI DiceCELoss uses CrossEntropyLoss or BCEWithLogitsLoss based on the input dimensions
+        loss_class = DeterministicDiceCELoss if deterministic_algorithms and not loss_cfg.bce else DiceCELoss
         loss = loss_class(
-            include_background=loss_cfg.include_background,
-            to_onehot_y=True,
-            softmax=True,
+            include_background=loss_cfg.include_background or bool(loss_cfg.bce),
+            to_onehot_y=not loss_cfg.bce,
+            sigmoid=bool(loss_cfg.bce),
+            softmax=not loss_cfg.bce,
             weight=to_tensor(loss_cfg.weight)
         )
     elif loss_name == 'kd':

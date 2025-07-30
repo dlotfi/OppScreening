@@ -38,11 +38,13 @@ class SegEvaluator(DefaultEvaluator):
         csv_path = os.path.join(output_dir, 'volume_preds.csv')
         save_extra_keys = [key for key in save_extra_keys or [] if key in batch_data]
 
+        num_classes = self.cfg.model.num_classes
+        num_classes = 2 if num_classes == 1 else num_classes
+
         # Post-processing for saving: convert to discrete masks and move to CPU
-        post_pred = AsDiscrete(argmax=True, to_onehot=self.cfg.model.num_classes)
+        post_pred = AsDiscrete(argmax=True, to_onehot=num_classes)
 
         batch_size = len(batch_data['image'])
-        num_classes = volume_probs_seg.size(1)
         category_names = self.eval_loader.category_names
         assert num_classes == len(category_names), \
             f"Number of classes ({num_classes}) does not match number of categories ({len(category_names)})"
@@ -116,10 +118,12 @@ class SegEvaluator(DefaultEvaluator):
         labels = batch_data['label'].to(self.device)  # Shape: (B)
         masks = batch_data['mask'].to(self.device)  # Shape: (B, 1, H, W, D)
 
+        num_classes = self.cfg.model.num_classes
+        num_classes = 2 if num_classes == 1 else num_classes
+
         # Post-processing for metric calculation
         # For Dice metric, we need class indices or one-hot.
-        post_pred = AsDiscrete(argmax=True, to_onehot=self.cfg.model.num_classes)
-        num_classes = self.cfg.model.num_classes
+        post_pred = AsDiscrete(argmax=True, to_onehot=num_classes)
 
         with torch.amp.autocast(self.device.type):
             volume_logits = sliding_window_inference(
@@ -130,7 +134,15 @@ class SegEvaluator(DefaultEvaluator):
                 overlap=self.cfg.eval.sw_overlap,
                 mode='gaussian'  # Use Gaussian weighting for smoother predictions
             )  # Shape: (B, N, H, W, D), where N = number of classes
-            volume_probs_seg = F.softmax(volume_logits, dim=1)
+
+            if self.cfg.model.num_classes == 1:
+                # Binary classification with single logit output.
+                # Apply sigmoid and construct 2-channel probabilities.
+                prob_pos = torch.sigmoid(volume_logits)
+                prob_neg = 1 - prob_pos
+                volume_probs_seg = torch.cat([prob_neg, prob_pos], dim=1)
+            else:
+                volume_probs_seg = F.softmax(volume_logits, dim=1)
 
             # Get volume-level classification predictions
             volume_probs_cls = self.prob_aggregator.get_aggregated_probs(
