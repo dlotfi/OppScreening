@@ -58,6 +58,84 @@ configs = {
 """
 # --- End Configuration ---
 
+
+def _ras_to_lps(x):
+    x = np.asarray(x).copy()
+    x[..., 0] *= -1
+    x[..., 1] *= -1
+    return x
+
+def _lps_box_to_ras_minmax(lps_min, lps_max):
+    # Convert LPS min/max box to corresponding RAS min/max
+    ras_min = np.array([-lps_max[0], -lps_max[1], lps_min[2]])
+    ras_max = np.array([-lps_min[0], -lps_min[1], lps_max[2]])
+    return ras_min, ras_max
+
+def get_physical_bounding_box(img_nifti):
+    """
+    Return (min_lps, max_lps) physical bounding box.
+    NIfTI affine assumed RAS; convert to LPS to match SimpleITK / Elastix logging.
+    """
+    shape = img_nifti.shape
+    affine = img_nifti.affine
+    corners_vox = np.array([
+        [0, 0, 0, 1],
+        [shape[0]-1, 0, 0, 1],
+        [0, shape[1]-1, 0, 1],
+        [0, 0, shape[2]-1, 1],
+        [shape[0]-1, shape[1]-1, 0, 1],
+        [shape[0]-1, 0, shape[2]-1, 1],
+        [0, shape[1]-1, shape[2]-1, 1],
+        [shape[0]-1, shape[1]-1, shape[2]-1, 1]
+    ]).T
+    corners_ras = (affine @ corners_vox)[:3, :].T
+    corners_lps = _ras_to_lps(corners_ras)
+    return corners_lps.min(axis=0), corners_lps.max(axis=0)
+
+def crop_nifti_to_physical_space(img_nifti, common_min_lps, common_max_lps):
+    """
+    Crop image to LPS-space bounding box (common_min_lps/common_max_lps).
+    Steps imitate Elastix:
+      1. Convert LPS box to RAS box.
+      2. Transform each corner (min & max) separately to voxel.
+      3. Round, reorder, clamp, slice.
+    """
+    affine = img_nifti.affine
+    inv_affine = np.linalg.inv(affine)
+
+    ras_min, ras_max = _lps_box_to_ras_minmax(common_min_lps, common_max_lps)
+
+    # Transform each point independently (homogeneous)
+    def phys_to_vox(pt_ras):
+        pt_h = np.append(pt_ras, 1.0)
+        return (inv_affine @ pt_h)[:3]
+
+    start_idx_f = phys_to_vox(ras_min)
+    end_idx_f   = phys_to_vox(ras_max)
+
+    start_idx = np.round(start_idx_f).astype(int)
+    end_idx   = np.round(end_idx_f).astype(int)
+
+    # Order like Elastix (min per axis, then size)
+    ordered_start = np.minimum(start_idx, end_idx)
+    ordered_end   = np.maximum(start_idx, end_idx)
+
+    # Clamp
+    shape = np.array(img_nifti.shape)
+    ordered_start = np.clip(ordered_start, 0, shape - 1)
+    ordered_end   = np.clip(ordered_end,   0, shape - 1)
+
+    slices = tuple(slice(s, e + 1) for s, e in zip(ordered_start, ordered_end))
+    cropped_data = img_nifti.get_fdata()[slices]
+
+    # New affine origin = physical coord (RAS) of voxel ordered_start
+    origin_vox = np.append(ordered_start, 1)
+    new_affine = affine.copy()
+    new_affine[:3, 3] = (affine @ origin_vox)[:3]
+
+    return nib.Nifti1Image(cropped_data, new_affine, img_nifti.header)
+
+
 class DinoReg:
     def __init__(self, device_id=0, feat_size=(80,80)):
         self.device_id = device_id
@@ -206,15 +284,19 @@ def main():
     os.makedirs(output_cts_dir, exist_ok=True)
     os.makedirs(output_rois_dir, exist_ok=True)
     error_log_path = os.path.join(args.output_dir, 'registration_errors.log')
+    cropping_log_path = os.path.join(args.output_dir, 'cropping_details.log')
 
     # Group files by examination number
     examinations = {}
     for f in os.listdir(args.cts_dir):
         if f.endswith('.nii.gz'):
             base_name = f.replace('.nii.gz', '')
-            exam_no = ''.join(filter(str.isdigit, base_name))
-            phase_postfix = ''.join(filter(str.isalpha, base_name))
-            if not phase_postfix: phase_postfix = 'NC' # Non-contrast
+            if base_name.endswith(('A', 'P', 'D')):
+                exam_no = base_name[:-1]
+                phase_postfix = base_name[-1]
+            else:
+                exam_no = base_name
+                phase_postfix = '' # Non-contrast
 
             if exam_no not in examinations:
                 examinations[exam_no] = {}
@@ -223,20 +305,82 @@ def main():
     dino_reg = DinoReg(feat_size=configs['feature_size'])
 
     for exam_no, phases in examinations.items():
-        if 'NC' not in phases:
+        if '' not in phases:
             print(f"Non-contrast phase not found for examination {exam_no}. Skipping.")
             continue
 
+        # Load images & compute LPS bounding boxes
+        images_in_exam = {}
+        image_bounding_boxes = {}
+        for phase_postfix, image_name in phases.items():
+            image_path = os.path.join(args.cts_dir, image_name)
+            img = nib.load(image_path)
+            images_in_exam[phase_postfix] = img
+            image_bounding_boxes[image_name] = get_physical_bounding_box(img)  # (min_lps, max_lps)
+
+        # Common LPS intersection (identical to Elastix logic)
+        all_mins = np.array([bb[0] for bb in image_bounding_boxes.values()])
+        all_maxs = np.array([bb[1] for bb in image_bounding_boxes.values()])
+        common_min = all_mins.max(axis=0)  # LPS
+        common_max = all_maxs.min(axis=0)  # LPS
+        if np.any(common_min >= common_max):
+            error_message = f"Skipping examination {exam_no} due to no common overlapping region.\n"
+            print(error_message)
+            with open(error_log_path, 'a') as log_file:
+                log_file.write(error_message)
+            continue
+
+        needs_cropping_in_exam = any(
+            not (np.allclose(bb[0], common_min) and np.allclose(bb[1], common_max))
+            for bb in image_bounding_boxes.values()
+        )
+        if needs_cropping_in_exam:
+            with open(cropping_log_path, 'a') as log_file:
+                log_file.write(f"--- Examination: {exam_no} ---\n")
+                log_file.write(f"Common physical space min: {common_min}, max: {common_max}\n")
+
+        # Crop images with LPS box
+        cropped_images = {}
+        for phase_postfix, img in images_in_exam.items():
+            image_name = phases[phase_postfix]
+            original_bbox = image_bounding_boxes[image_name]
+            needs_cropping = not (np.allclose(original_bbox[0], common_min) and np.allclose(original_bbox[1], common_max))
+            cropped_img = crop_nifti_to_physical_space(img, common_min, common_max)
+            cropped_images[phase_postfix] = cropped_img
+            if needs_cropping and needs_cropping_in_exam:
+                with open(cropping_log_path, 'a') as log_file:
+                    log_file.write(f"Image: {image_name}\n")
+                    log_file.write(f"  Original - Size: {img.shape}, BBox(LPS): min={original_bbox[0]}, max={original_bbox[1]}\n")
+                    log_file.write(f"  Cropped  - Size: {cropped_img.shape}\n")
+
+        # Save fixed image & ROI (uses new LPS logic)
+        cropped_fixed_image = cropped_images['']
+        output_fixed_image_name = f'{exam_no}.nii.gz'
+        nib.save(cropped_fixed_image, os.path.join(output_cts_dir, output_fixed_image_name))
+
+        fixed_roi_name = f'{exam_no}.nii.gz'
+        fixed_roi_path = os.path.join(args.rois_dir, fixed_roi_name)
+        if os.path.exists(fixed_roi_path):
+            fixed_roi = nib.load(fixed_roi_path)
+            original_bbox = get_physical_bounding_box(fixed_roi)
+            needs_cropping = not (np.allclose(original_bbox[0], common_min) and np.allclose(original_bbox[1], common_max))
+            if needs_cropping and needs_cropping_in_exam:
+                with open(cropping_log_path, 'a') as log_file:
+                    log_file.write(f"Image: {fixed_roi_name} (ROI)\n")
+                    log_file.write(f"  Original - Size: {fixed_roi.shape}, BBox(LPS): min={original_bbox[0]}, max={original_bbox[1]}\n")
+            cropped_fixed_roi = crop_nifti_to_physical_space(fixed_roi, common_min, common_max)
+            if needs_cropping and needs_cropping_in_exam:
+                with open(cropping_log_path, 'a') as log_file:
+                    log_file.write(f"  Cropped  - Size: {cropped_fixed_roi.shape}\n")
+            nib.save(cropped_fixed_roi, os.path.join(output_rois_dir, fixed_roi_name))
+
         print(f"--- Processing Examination: {exam_no} ---")
-        fixed_image_path = os.path.join(args.cts_dir, phases['NC'])
-        img_fixed = nib.load(fixed_image_path)
-        arr_fixed = img_fixed.get_fdata().astype(np.float32)
-        aff_fixed = img_fixed.affine
+        arr_fixed = cropped_fixed_image.get_fdata().astype(np.float32)
+        aff_fixed = cropped_fixed_image.affine
 
         for phase_postfix, moving_image_name in phases.items():
-            if phase_postfix == 'NC':
+            if phase_postfix == '':
                 continue
-
             try:
                 warped_filename = f'{exam_no}{phase_postfix}.nii.gz'
                 warped_filepath = os.path.join(output_cts_dir, warped_filename)
@@ -245,8 +389,8 @@ def main():
                     continue
 
                 print(f"Registering phase '{phase_postfix}' to Non-Contrast...")
-                moving_image_path = os.path.join(args.cts_dir, moving_image_name)
-                arr_moving = nib.load(moving_image_path).get_fdata().astype(np.float32)
+                cropped_moving_image = cropped_images[phase_postfix]
+                arr_moving = cropped_moving_image.get_fdata().astype(np.float32)
 
                 # Run registration
                 disp_field = dino_reg.case_inference(arr_moving, arr_fixed)
@@ -270,7 +414,19 @@ def main():
                 moving_roi_name = f'{exam_no}{phase_postfix}.nii.gz'
                 moving_roi_path = os.path.join(args.rois_dir, moving_roi_name)
                 if os.path.exists(moving_roi_path):
-                    arr_roi = nib.load(moving_roi_path).get_fdata()
+                    moving_roi = nib.load(moving_roi_path)
+                    original_bbox = get_physical_bounding_box(moving_roi)
+                    needs_cropping = not (np.allclose(original_bbox[0], common_min) and np.allclose(original_bbox[1], common_max))
+                    if needs_cropping and needs_cropping_in_exam:
+                        with open(cropping_log_path, 'a') as log_file:
+                            log_file.write(f"Image: {moving_roi_name} (ROI)\n")
+                            log_file.write(f"  Original - Size: {moving_roi.shape}, BBox(LPS): min={original_bbox[0]}, max={original_bbox[1]}\n")
+                    # Crop ROI before warping
+                    cropped_moving_roi = crop_nifti_to_physical_space(moving_roi, common_min, common_max)
+                    if needs_cropping and needs_cropping_in_exam:
+                        with open(cropping_log_path, 'a') as log_file:
+                            log_file.write(f"  Cropped  - Size: {cropped_moving_roi.shape}\n")
+                    arr_roi = cropped_moving_roi.get_fdata()
                     warped_roi_arr = map_coordinates(arr_roi, identity + disp_for_warp, order=0) # Nearest neighbor for masks
                     warped_roi = nib.Nifti1Image(warped_roi_arr, aff_fixed)
                     warped_roi_filename = f'{exam_no}{phase_postfix}.nii.gz'
@@ -278,7 +434,7 @@ def main():
                     print(f"Saved warped ROI to {warped_roi_filename}")
 
             except Exception as e:
-                error_message = f"Failed to register {moving_image_name} to {phases['NC']}. Error: {e}\n"
+                error_message = f"Failed to register {moving_image_name} to {phases['']}. Error: {e}\n"
                 print(error_message)
                 with open(error_log_path, 'a') as log_file:
                     log_file.write(error_message)
