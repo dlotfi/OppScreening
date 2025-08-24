@@ -80,6 +80,24 @@ def deformable_registration(fixed_image, moving_image, moving_image_name, fixed_
 
     return result_image, transform_parameter_map
 
+def get_roi_items(rois_dir, exam_no, phase_postfix):
+    """
+    Returns a tuple (is_folder, items)
+    is_folder: True if ROIs are inside a folder named exam_no+phase_postfix
+    items: list of (absolute_input_path, relative_output_name)
+    """
+    name = f'{exam_no}{phase_postfix}'
+    folder_path = os.path.join(rois_dir, name)
+    file_path = folder_path + '.nii.gz'  # same naming as before for single ROI
+    if os.path.isdir(folder_path):
+        roi_files = [f for f in os.listdir(folder_path) if f.endswith('.nii.gz')]
+        roi_files.sort()
+        return True, [(os.path.join(folder_path, f), f) for f in roi_files]
+    elif os.path.exists(file_path):
+        return False, [(file_path, os.path.basename(file_path))]
+    else:
+        return False, []  # no ROI present
+
 def main():
     parser = argparse.ArgumentParser(description='Register multi-phase CT images to the Non-contrast phase using Elastix.')
     parser.add_argument('--cts_dir', type=str, required=True, help='Directory containing the CT scans.')
@@ -184,37 +202,34 @@ def main():
         output_fixed_image_path = os.path.join(output_cts_dir, output_fixed_image_name)
         sitk.WriteImage(cropped_fixed_image, output_fixed_image_path)
 
-        # Crop and save the fixed ROI if it exists
-        fixed_roi_name = f'{exam_no}.nii.gz'
-        fixed_roi_path = os.path.join(args.rois_dir, fixed_roi_name)
-        if os.path.exists(fixed_roi_path):
-            fixed_roi = sitk.ReadImage(fixed_roi_path, sitk.sitkInt8)
-            original_bbox_min, original_bbox_max = get_physical_bounding_box(fixed_roi)
-            needs_cropping = not (np.allclose(original_bbox_min, common_min) and np.allclose(original_bbox_max, common_max))
-
-            if needs_cropping and needs_cropping_in_exam:
-                with open(cropping_log_path, 'a') as log_file:
-                    log_file.write(f"Image: {fixed_roi_name} (ROI)\n")
-                    original_size = fixed_roi.GetSize()
-                    original_origin = fixed_roi.GetOrigin()
-                    log_file.write(f"  Original - Size: {original_size}, Origin: {original_origin}\n")
-                    log_file.write(f"  Original - BBox: min={original_bbox_min}, max={original_bbox_max}\n")
-
-            cropped_fixed_roi = crop_image_to_physical_space(fixed_roi, common_min, common_max)
-
-            if needs_cropping and needs_cropping_in_exam:
-                with open(cropping_log_path, 'a') as log_file:
-                    cropped_size = cropped_fixed_roi.GetSize()
-                    cropped_origin = cropped_fixed_roi.GetOrigin()
-                    log_file.write(f"  Cropped  - Size: {cropped_size}, Origin: {cropped_origin}\n")
-
-            output_fixed_roi_path = os.path.join(output_rois_dir, fixed_roi_name)
-            sitk.WriteImage(cropped_fixed_roi, output_fixed_roi_path)
+        # Crop and save the fixed ROI(s) if they exist
+        is_folder_fixed, fixed_roi_items = get_roi_items(args.rois_dir, exam_no, '')
+        if fixed_roi_items:
+            output_fixed_roi_folder = os.path.join(output_rois_dir, f'{exam_no}') if is_folder_fixed else output_rois_dir
+            if is_folder_fixed:
+                os.makedirs(output_fixed_roi_folder, exist_ok=True)
+            for in_path, rel_name in fixed_roi_items:
+                fixed_roi = sitk.ReadImage(in_path, sitk.sitkInt8)
+                original_bbox_min, original_bbox_max = get_physical_bounding_box(fixed_roi)
+                needs_cropping = not (np.allclose(original_bbox_min, common_min) and np.allclose(original_bbox_max, common_max))
+                if needs_cropping and needs_cropping_in_exam:
+                    with open(cropping_log_path, 'a') as log_file:
+                        log_file.write(f"Image: {rel_name} (ROI)\n")
+                        log_file.write(f"  Original - Size: {fixed_roi.GetSize()}, Origin: {fixed_roi.GetOrigin()}\n")
+                        log_file.write(f"  Original - BBox: min={original_bbox_min}, max={original_bbox_max}\n")
+                cropped_fixed_roi = crop_image_to_physical_space(fixed_roi, common_min, common_max)
+                if needs_cropping and needs_cropping_in_exam:
+                    with open(cropping_log_path, 'a') as log_file:
+                        log_file.write(f"  Cropped  - Size: {cropped_fixed_roi.GetSize()}, Origin: {cropped_fixed_roi.GetOrigin()}\n")
+                if is_folder_fixed:
+                    out_path = os.path.join(output_fixed_roi_folder, rel_name)
+                else:
+                    out_path = os.path.join(output_fixed_roi_folder, f'{exam_no}.nii.gz')
+                sitk.WriteImage(cropped_fixed_roi, out_path)
 
         for phase_postfix, moving_image_name in phases.items():
             if phase_postfix == '':
                 continue
-
             output_image_name = f'{exam_no}{phase_postfix}.nii.gz'
             output_image_path = os.path.join(output_cts_dir, output_image_name)
             if os.path.exists(output_image_path):
@@ -232,39 +247,40 @@ def main():
 
             sitk.WriteImage(registered_image, output_image_path)
 
-            moving_roi_name = f'{exam_no}{phase_postfix}.nii.gz'
-            moving_roi_path = os.path.join(args.rois_dir, moving_roi_name)
+            # Process ROI(s) for this moving phase (single file or folder)
+            is_folder_moving, moving_roi_items = get_roi_items(args.rois_dir, exam_no, phase_postfix)
+            if not moving_roi_items:
+                continue
+            output_moving_roi_folder = os.path.join(output_rois_dir, f'{exam_no}{phase_postfix}') if is_folder_moving else output_rois_dir
+            if is_folder_moving:
+                os.makedirs(output_moving_roi_folder, exist_ok=True)
 
-            if os.path.exists(moving_roi_path):
-                moving_roi = sitk.ReadImage(moving_roi_path, sitk.sitkInt8)
+            # Prepare transformix filter once
+            for in_path, rel_name in moving_roi_items:
+                moving_roi = sitk.ReadImage(in_path, sitk.sitkInt8)
                 original_bbox_min, original_bbox_max = get_physical_bounding_box(moving_roi)
                 needs_cropping = not (np.allclose(original_bbox_min, common_min) and np.allclose(original_bbox_max, common_max))
-
                 if needs_cropping and needs_cropping_in_exam:
                     with open(cropping_log_path, 'a') as log_file:
-                        log_file.write(f"Image: {moving_roi_name} (ROI)\n")
-                        original_size = moving_roi.GetSize()
-                        original_origin = moving_roi.GetOrigin()
-                        log_file.write(f"  Original - Size: {original_size}, Origin: {original_origin}\n")
+                        log_file.write(f"Image: {rel_name} (ROI)\n")
+                        log_file.write(f"  Original - Size: {moving_roi.GetSize()}, Origin: {moving_roi.GetOrigin()}\n")
                         log_file.write(f"  Original - BBox: min={original_bbox_min}, max={original_bbox_max}\n")
-
-                # We need to crop the ROI with the same parameters as its corresponding moving image
                 cropped_moving_roi = crop_image_to_physical_space(moving_roi, common_min, common_max)
-
                 if needs_cropping and needs_cropping_in_exam:
                     with open(cropping_log_path, 'a') as log_file:
-                        cropped_size = cropped_moving_roi.GetSize()
-                        cropped_origin = cropped_moving_roi.GetOrigin()
-                        log_file.write(f"  Cropped  - Size: {cropped_size}, Origin: {cropped_origin}\n")
+                        log_file.write(f"  Cropped  - Size: {cropped_moving_roi.GetSize()}, Origin: {cropped_moving_roi.GetOrigin()}\n")
 
                 transformixImageFilter = sitk.TransformixImageFilter()
                 transformixImageFilter.SetTransformParameterMap(transform_map)
                 transformixImageFilter.SetMovingImage(cropped_moving_roi)
                 transformixImageFilter.Execute()
-
                 transformed_roi = transformixImageFilter.GetResultImage()
-                output_roi_name = f'{exam_no}{phase_postfix}.nii.gz'
-                sitk.WriteImage(transformed_roi, os.path.join(output_rois_dir, output_roi_name))
+
+                if is_folder_moving:
+                    out_path = os.path.join(output_moving_roi_folder, rel_name)
+                else:
+                    out_path = os.path.join(output_moving_roi_folder, f'{exam_no}{phase_postfix}.nii.gz')
+                sitk.WriteImage(transformed_roi, out_path)
 
 if __name__ == '__main__':
     main()
