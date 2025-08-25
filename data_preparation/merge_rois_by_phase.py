@@ -5,25 +5,7 @@ import nibabel as nib
 from tqdm import tqdm
 import argparse
 from collections import defaultdict
-
-def get_examination_rois(rois_dir):
-    """
-    Groups ROI file paths by examination number.
-
-    Args:
-        rois_dir (str): Path to the directory containing ROI files.
-
-    Returns:
-        dict: A dictionary where keys are examination numbers and values are lists of ROI file paths.
-    """
-    examination_rois = defaultdict(list)
-    for filename in os.listdir(rois_dir):
-        if filename.endswith(".nii.gz"):
-            match = re.match(r"(\d+)([APD])?\.nii\.gz", filename)
-            if match:
-                exam_no = match.group(1)
-                examination_rois[exam_no].append(os.path.join(rois_dir, filename))
-    return examination_rois
+from registration_utils import get_roi_items
 
 def merge_rois(roi_files, strategy='average', threshold=0.5):
     """
@@ -48,7 +30,7 @@ def merge_rois(roi_files, strategy='average', threshold=0.5):
         if affine is None:
             affine = img.affine
             header = img.header
-        if not np.array_equal(affine, img.affine):
+        if not np.allclose(affine, img.affine):
             raise ValueError(f"Affine matrices do not match for file {file_path}")
         masks_data.append(img.get_fdata())
 
@@ -75,30 +57,88 @@ def merge_rois(roi_files, strategy='average', threshold=0.5):
     return merged_mask, affine, header
 
 
+def collect_exam_label_files(rois_dir, include_non_contrast=False):
+    """
+    Build mapping: exam_no -> label -> list of ROI file paths across phases.
+    label is organ/tumor filename stem if folders are used, otherwise exam_no for single-file ROIs.
+    """
+    exam_nos = set()
+    for entry in os.listdir(rois_dir):
+        path = os.path.join(rois_dir, entry)
+        if os.path.isdir(path):
+            m = re.match(r"^(\d+)[APD]$", entry)
+            if m:
+                exam_nos.add(m.group(1))
+            elif include_non_contrast:
+                m2 = re.match(r"^(\d+)$", entry)
+                if m2:
+                    exam_nos.add(m2.group(1))
+        elif entry.endswith('.nii.gz'):
+            m = re.match(r"^(\d+)[APD]\.nii\.gz$", entry)
+            if m:
+                exam_nos.add(m.group(1))
+            elif include_non_contrast:
+                m2 = re.match(r"^(\d+)\.nii\.gz$", entry)
+                if m2:
+                    exam_nos.add(m2.group(1))
+
+    exam_label_files = {}
+    phases = ['A','P','D']
+    for exam_no in sorted(exam_nos):
+        label_files = defaultdict(list)
+        phase_list = phases + ([''] if include_non_contrast else [])
+        for phase in phase_list:
+            is_folder, items = get_roi_items(rois_dir, exam_no, phase)
+            if not items:
+                continue
+            if is_folder:
+                # Multiple ROI files inside folder
+                for fpath, rel_name in items:
+                    label = rel_name[:-7]  # strip .nii.gz
+                    label_files[label].append(fpath)
+            else:
+                # Single file ROI for that phase
+                fpath, _ = items[0]
+                label_files[exam_no].append(fpath)
+        if label_files:
+            exam_label_files[exam_no] = label_files
+    return exam_label_files
+
 def main():
     parser = argparse.ArgumentParser(description="Merge ROIs from different phases of an examination.")
-    parser.add_argument("--rois_dir", type=str, required=True, help="Directory containing the ROI files.")
-    parser.add_argument("--output_dir", type=str, required=True, help="Directory to save the merged ROIs.")
+    parser.add_argument("--rois_dir", type=str, required=True, help="Directory containing ROI files/folders.")
+    parser.add_argument("--output_dir", type=str, required=True, help="Directory to save merged ROIs.")
     parser.add_argument("--strategy", type=str, default='average',
                         choices=['union', 'intersection', 'majority_vote', 'average'],
                         help="Merging strategy.")
     parser.add_argument("--threshold", type=float, default=0.5,
                         help="Threshold for converting soft ROIs to hard masks.")
+    parser.add_argument("--include_non_contrast", action="store_true",
+                        help="Also include ROIs without A/P/D postfix (non-contrast) in merging.")
     args = parser.parse_args()
 
     os.makedirs(args.output_dir, exist_ok=True)
 
-    examination_rois = get_examination_rois(args.rois_dir)
+    exam_label_files = collect_exam_label_files(args.rois_dir, args.include_non_contrast)
 
-    for exam_no, roi_files in tqdm(examination_rois.items(), desc="Merging ROIs"):
-        merged_mask, affine, header = merge_rois(roi_files, args.strategy, args.threshold)
-
-        if merged_mask is not None:
-            output_filename = os.path.join(args.output_dir, f"{exam_no}.nii.gz")
+    for exam_no, label_dict in tqdm(exam_label_files.items(), desc="Merging ROIs"):
+        multi_labels = len(label_dict) > 1
+        if multi_labels:
+            dest_exam_dir = os.path.join(args.output_dir, exam_no)
+            os.makedirs(dest_exam_dir, exist_ok=True)
+        for label, roi_files in label_dict.items():
+            merged_mask, affine, header = merge_rois(roi_files, args.strategy, args.threshold)
+            if merged_mask is None:
+                continue
+            if multi_labels:
+                # Multi-label: store each label separately inside exam folder
+                output_filename = os.path.join(dest_exam_dir, f"{label}.nii.gz")
+            else:
+                # Single label: legacy single-file output
+                output_filename = os.path.join(args.output_dir, f"{exam_no}.nii.gz")
             merged_img = nib.Nifti1Image(merged_mask, affine, header)
             merged_img.set_data_dtype(np.uint8)
             nib.save(merged_img, output_filename)
-            # print(f"Saved merged ROI for examination {exam_no} to {output_filename}")
 
 if __name__ == "__main__":
     main()
