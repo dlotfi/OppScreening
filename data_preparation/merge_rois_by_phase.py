@@ -2,18 +2,20 @@ import os
 import re
 import numpy as np
 import nibabel as nib
+import SimpleITK as sitk
 from tqdm import tqdm
 import argparse
 from collections import defaultdict
 from registration_utils import get_roi_items
 
-def merge_rois(roi_files, strategy='average', threshold=0.5):
+def merge_rois(roi_files, strategy, threshold):
     """
     Merges multiple ROI masks into a single hard mask using the specified strategy.
 
     Args:
         roi_files (list): A list of file paths to the ROI masks.
-        strategy (str): The merging strategy ('union', 'intersection', 'majority_vote', 'average').
+        strategy (str): The merging strategy ('average', 'max', 'min', 'staple',
+            'union', 'intersection', 'majority_vote').
         threshold (float): Threshold to convert soft ROIs to hard masks.
 
     Returns:
@@ -37,22 +39,35 @@ def merge_rois(roi_files, strategy='average', threshold=0.5):
     if not masks_data:
         return None, None, None
 
-    if strategy == 'average':
-        # Average soft ROIs first, then threshold
-        avg_mask = np.mean(masks_data, axis=0)
-        merged_mask = (avg_mask > threshold).astype(np.uint8)
-    else:
-        # For other strategies, first convert to hard masks
-        hard_masks = [(data > threshold) for data in masks_data]
-        if strategy == 'union':
+    if strategy in ['average', 'max', 'min']:
+        # Strategies that work on soft masks first
+        if strategy == 'average':
+            merged_soft_mask = np.mean(masks_data, axis=0)
+        elif strategy == 'max':
+            merged_soft_mask = np.max(masks_data, axis=0)
+        elif strategy == 'min':
+            merged_soft_mask = np.min(masks_data, axis=0)
+        merged_mask = (merged_soft_mask > threshold).astype(np.uint8)
+    elif strategy in ['staple', 'union', 'intersection', 'majority_vote']:
+        # Strategies that work on hard masks
+        hard_masks = [(mask > threshold) for mask in masks_data]
+        if strategy == 'staple':
+            # STAPLE requires SimpleITK images
+            hard_masks_sitk = [sitk.GetImageFromArray(mask.astype(np.uint8)) for mask in hard_masks]
+            # The STAPLE filter returns a soft/probability map
+            staple_result_img = sitk.STAPLE(hard_masks_sitk, 1.0)  # 1.0 is foreground value
+            staple_result_np = sitk.GetArrayFromImage(staple_result_img)
+            # Threshold the resulting probability map
+            merged_mask = (staple_result_np > threshold).astype(np.uint8)
+        elif strategy == 'union':
             merged_mask = np.logical_or.reduce(hard_masks).astype(np.uint8)
         elif strategy == 'intersection':
             merged_mask = np.logical_and.reduce(hard_masks).astype(np.uint8)
         elif strategy == 'majority_vote':
             sum_masks = np.sum(hard_masks, axis=0)
             merged_mask = (sum_masks > len(hard_masks) / 2).astype(np.uint8)
-        else:
-            raise ValueError(f"Unknown merging strategy: {strategy}")
+    else:
+        raise ValueError(f"Unknown merging strategy: {strategy}")
 
     return merged_mask, affine, header
 
@@ -108,8 +123,8 @@ def main():
     parser = argparse.ArgumentParser(description="Merge ROIs from different phases of an examination.")
     parser.add_argument("--rois_dir", type=str, required=True, help="Directory containing ROI files/folders.")
     parser.add_argument("--output_dir", type=str, required=True, help="Directory to save merged ROIs.")
-    parser.add_argument("--strategy", type=str, default='average',
-                        choices=['union', 'intersection', 'majority_vote', 'average'],
+    parser.add_argument("--strategy", type=str, required=True,
+                        choices=['average', 'max', 'min', 'staple', 'union', 'intersection', 'majority_vote'],
                         help="Merging strategy.")
     parser.add_argument("--threshold", type=float, default=0.5,
                         help="Threshold for converting soft ROIs to hard masks.")
