@@ -10,7 +10,7 @@ from registration_utils import get_roi_items
 
 def merge_rois(roi_files, strategy, threshold):
     """
-    Merges multiple ROI masks into a single hard mask using the specified strategy.
+    Merges multiple ROI masks into a single hard mask and computes an uncertainty map.
 
     Args:
         roi_files (list): A list of file paths to the ROI masks.
@@ -19,10 +19,11 @@ def merge_rois(roi_files, strategy, threshold):
         threshold (float): Threshold to convert soft ROIs to hard masks.
 
     Returns:
-        tuple: A tuple containing the merged mask (np.ndarray), affine matrix, and header.
+        tuple: A tuple containing the merged mask (np.ndarray), uncertainty map (np.ndarray),
+               affine matrix, and header.
     """
     if not roi_files:
-        return None, None, None
+        return None, None, None, None
 
     masks_data = []
     affine = None
@@ -37,7 +38,10 @@ def merge_rois(roi_files, strategy, threshold):
         masks_data.append(img.get_fdata())
 
     if not masks_data:
-        return None, None, None
+        return None, None, None, None
+
+    # Calculate uncertainty map from soft masks (standard deviation)
+    uncertainty_map = np.std(masks_data, axis=0)
 
     if strategy in ['average', 'max', 'min']:
         # Strategies that work on soft masks first
@@ -69,7 +73,7 @@ def merge_rois(roi_files, strategy, threshold):
     else:
         raise ValueError(f"Unknown merging strategy: {strategy}")
 
-    return merged_mask, affine, header
+    return merged_mask, uncertainty_map, affine, header
 
 
 def collect_exam_label_files(rois_dir, include_non_contrast=False):
@@ -130,6 +134,8 @@ def main():
                         help="Threshold for converting soft ROIs to hard masks.")
     parser.add_argument("--include_non_contrast", action="store_true",
                         help="Also include ROIs without A/P/D postfix (non-contrast) in merging.")
+    parser.add_argument("--save_uncertainty", action="store_true",
+                        help="Save the uncertainty map (standard deviation of soft masks).")
     args = parser.parse_args()
 
     os.makedirs(args.output_dir, exist_ok=True)
@@ -142,18 +148,25 @@ def main():
             dest_exam_dir = os.path.join(args.output_dir, exam_no)
             os.makedirs(dest_exam_dir, exist_ok=True)
         for label, roi_files in label_dict.items():
-            merged_mask, affine, header = merge_rois(roi_files, args.strategy, args.threshold)
+            merged_mask, uncertainty_map, affine, header = merge_rois(roi_files, args.strategy, args.threshold)
             if merged_mask is None:
                 continue
             if multi_labels:
                 # Multi-label: store each label separately inside exam folder
                 output_filename = os.path.join(dest_exam_dir, f"{label}.nii.gz")
+                uncertainty_filename = os.path.join(dest_exam_dir, f"{label}_uncertainty.nii.gz")
             else:
                 # Single label: legacy single-file output
                 output_filename = os.path.join(args.output_dir, f"{exam_no}.nii.gz")
+                uncertainty_filename = os.path.join(args.output_dir, f"{exam_no}_uncertainty.nii.gz")
+
             merged_img = nib.Nifti1Image(merged_mask, affine, header)
             merged_img.set_data_dtype(np.uint8)
             nib.save(merged_img, output_filename)
+
+            if args.save_uncertainty and uncertainty_map is not None:
+                uncertainty_img = nib.Nifti1Image(uncertainty_map.astype(np.float32), affine, header)
+                nib.save(uncertainty_img, uncertainty_filename)
 
 if __name__ == "__main__":
     main()
