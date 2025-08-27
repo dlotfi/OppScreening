@@ -7,6 +7,7 @@ from tqdm import tqdm
 import argparse
 from collections import defaultdict
 from registration_utils import get_roi_items
+import multiprocessing as mp
 
 def merge_rois(roi_files, strategy, threshold):
     """
@@ -75,6 +76,31 @@ def merge_rois(roi_files, strategy, threshold):
 
     return merged_mask, uncertainty_map, affine, header
 
+def _process_merge_task(task):
+    (exam_no, label, roi_files, multi_labels,
+     strategy, threshold, save_uncertainty, output_dir) = task
+    try:
+        merged_mask, uncertainty_map, affine, header = merge_rois(roi_files, strategy, threshold)
+        if merged_mask is None:
+            return (exam_no, label, False, "empty merge")
+        if multi_labels:
+            dest_exam_dir = os.path.join(output_dir, exam_no)
+            output_filename = os.path.join(dest_exam_dir, f"{label}.nii.gz")
+            uncertainty_filename = os.path.join(dest_exam_dir, f"{label}_uncertainty.nii.gz")
+        else:
+            output_filename = os.path.join(output_dir, f"{exam_no}.nii.gz")
+            uncertainty_filename = os.path.join(output_dir, f"{exam_no}_uncertainty.nii.gz")
+
+        merged_img = nib.Nifti1Image(merged_mask, affine, header)
+        merged_img.set_data_dtype(np.uint8)
+        nib.save(merged_img, output_filename)
+
+        if save_uncertainty and uncertainty_map is not None:
+            uncertainty_img = nib.Nifti1Image(uncertainty_map.astype(np.float32), affine, header)
+            nib.save(uncertainty_img, uncertainty_filename)
+        return (exam_no, label, True, "")
+    except Exception as e:
+        return (exam_no, label, False, str(e))
 
 def collect_exam_label_files(rois_dir, include_non_contrast=False):
     """
@@ -136,37 +162,48 @@ def main():
                         help="Also include ROIs without A/P/D postfix (non-contrast) in merging.")
     parser.add_argument("--save_uncertainty", action="store_true",
                         help="Save the uncertainty map (standard deviation of soft masks).")
+    parser.add_argument("--num_workers", type=int, default=0,
+                        help="Number of parallel worker processes (0 or 1 = no multiprocessing, default 0).")
     args = parser.parse_args()
 
     os.makedirs(args.output_dir, exist_ok=True)
 
     exam_label_files = collect_exam_label_files(args.rois_dir, args.include_non_contrast)
 
-    for exam_no, label_dict in tqdm(exam_label_files.items(), desc="Merging ROIs"):
+    # Build tasks
+    tasks = []
+    for exam_no, label_dict in exam_label_files.items():
         multi_labels = len(label_dict) > 1
         if multi_labels:
             dest_exam_dir = os.path.join(args.output_dir, exam_no)
             os.makedirs(dest_exam_dir, exist_ok=True)
         for label, roi_files in label_dict.items():
-            merged_mask, uncertainty_map, affine, header = merge_rois(roi_files, args.strategy, args.threshold)
-            if merged_mask is None:
-                continue
-            if multi_labels:
-                # Multi-label: store each label separately inside exam folder
-                output_filename = os.path.join(dest_exam_dir, f"{label}.nii.gz")
-                uncertainty_filename = os.path.join(dest_exam_dir, f"{label}_uncertainty.nii.gz")
-            else:
-                # Single label: legacy single-file output
-                output_filename = os.path.join(args.output_dir, f"{exam_no}.nii.gz")
-                uncertainty_filename = os.path.join(args.output_dir, f"{exam_no}_uncertainty.nii.gz")
+            tasks.append((
+                exam_no,
+                label,
+                roi_files,
+                multi_labels,
+                args.strategy,
+                args.threshold,
+                args.save_uncertainty,
+                args.output_dir
+            ))
 
-            merged_img = nib.Nifti1Image(merged_mask, affine, header)
-            merged_img.set_data_dtype(np.uint8)
-            nib.save(merged_img, output_filename)
+    if not tasks:
+        return
 
-            if args.save_uncertainty and uncertainty_map is not None:
-                uncertainty_img = nib.Nifti1Image(uncertainty_map.astype(np.float32), affine, header)
-                nib.save(uncertainty_img, uncertainty_filename)
+    num_workers = args.num_workers
+    if num_workers <= 1:
+        # Sequential fallback
+        for t in tqdm(tasks, desc="Merging ROIs (sequential)"):
+            _process_merge_task(t)
+    else:
+        if num_workers > mp.cpu_count():
+            num_workers = mp.cpu_count()
+        with mp.get_context("spawn").Pool(processes=num_workers) as pool:
+            for _ in tqdm(pool.imap_unordered(_process_merge_task, tasks),
+                          total=len(tasks), desc=f"Merging ROIs ({num_workers} workers)"):
+                pass
 
 if __name__ == "__main__":
     main()
