@@ -77,30 +77,23 @@ def merge_rois(roi_files, strategy, threshold):
     return merged_mask, uncertainty_map, affine, header
 
 def _process_merge_task(task):
-    (exam_no, label, roi_files, multi_labels,
-     strategy, threshold, save_uncertainty, output_dir) = task
+    (roi_files, output_filename, strategy, threshold, save_uncertainty) = task
     try:
         merged_mask, uncertainty_map, affine, header = merge_rois(roi_files, strategy, threshold)
         if merged_mask is None:
-            return (exam_no, label, False, "empty merge")
-        if multi_labels:
-            dest_exam_dir = os.path.join(output_dir, exam_no)
-            output_filename = os.path.join(dest_exam_dir, f"{label}.nii.gz")
-            uncertainty_filename = os.path.join(dest_exam_dir, f"{label}_uncertainty.nii.gz")
-        else:
-            output_filename = os.path.join(output_dir, f"{exam_no}.nii.gz")
-            uncertainty_filename = os.path.join(output_dir, f"{exam_no}_uncertainty.nii.gz")
+            return (output_filename, False, "empty merge")
 
         merged_img = nib.Nifti1Image(merged_mask, affine, header)
         merged_img.set_data_dtype(np.uint8)
         nib.save(merged_img, output_filename)
 
         if save_uncertainty and uncertainty_map is not None:
+            uncertainty_filename = output_filename.replace('.nii.gz', '_uncertainty.nii.gz')
             uncertainty_img = nib.Nifti1Image(uncertainty_map.astype(np.float32), affine, header)
             nib.save(uncertainty_img, uncertainty_filename)
-        return (exam_no, label, True, "")
+        return (output_filename, True, "")
     except Exception as e:
-        return (exam_no, label, False, str(e))
+        return (output_filename, False, str(e))
 
 def collect_exam_label_files(rois_dir, include_non_contrast=False):
     """
@@ -172,24 +165,35 @@ def main():
 
     # Build tasks
     tasks = []
+    skipped_count = 0
     for exam_no, label_dict in exam_label_files.items():
         multi_labels = len(label_dict) > 1
         if multi_labels:
             dest_exam_dir = os.path.join(args.output_dir, exam_no)
             os.makedirs(dest_exam_dir, exist_ok=True)
         for label, roi_files in label_dict.items():
+            if multi_labels:
+                output_filename = os.path.join(args.output_dir, exam_no, f"{label}.nii.gz")
+            else:
+                output_filename = os.path.join(args.output_dir, f"{exam_no}.nii.gz")
+
+            if os.path.exists(output_filename):
+                skipped_count += 1
+                continue
+
             tasks.append((
-                exam_no,
-                label,
                 roi_files,
-                multi_labels,
+                output_filename,
                 args.strategy,
                 args.threshold,
                 args.save_uncertainty,
-                args.output_dir
             ))
 
+    if skipped_count > 0:
+        print(f"Skipped {skipped_count} already merged files.")
+
     if not tasks:
+        print("All files are already merged. Nothing to do.")
         return
 
     num_workers = args.num_workers
