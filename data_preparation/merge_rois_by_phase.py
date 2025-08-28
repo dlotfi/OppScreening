@@ -59,8 +59,12 @@ def merge_rois(roi_files, strategy, threshold):
         if strategy == 'staple':
             # STAPLE requires SimpleITK images
             hard_masks_sitk = [sitk.GetImageFromArray(mask.astype(np.uint8)) for mask in hard_masks]
-            # The STAPLE filter returns a soft/probability map
-            staple_result_img = sitk.STAPLE(hard_masks_sitk, 1.0)  # 1.0 is foreground value
+            # The STAPLE filter returns a soft/probability map. Using STAPLEImageFilter
+            # allows setting a maximum number of iterations to prevent it from getting stuck.
+            staple_filter = sitk.STAPLEImageFilter()
+            staple_filter.SetMaximumIterations(20)  # Limit iterations to prevent long run times
+            staple_filter.SetForegroundValue(1)
+            staple_result_img = staple_filter.Execute(hard_masks_sitk)
             staple_result_np = sitk.GetArrayFromImage(staple_result_img)
             # Threshold the resulting probability map
             merged_mask = (staple_result_np > threshold).astype(np.uint8)
