@@ -19,12 +19,10 @@ class ShenzhenBaseDataLoaderDyn(PartitionedDataLoader, ABC):
     In this class and all its subclasses, the masks are read from different phases and
     ensembled into a single mask on-the-fly.
     """
-    def __init__(self, cfg, logger, seed, debug, keep_meta, split, binary_category_names):
+    def __init__(self, cfg, logger, seed, debug, keep_meta, split):
         self.split = split
         self.keep_meta = keep_meta
         split_config = cfg.train if split == "TRAIN" else cfg.eval
-        self.category_names = binary_category_names \
-            if split_config.binary_category else cfg.dataset.categories
         super().__init__(
             cfg=cfg,
             split_config=split_config,
@@ -33,6 +31,12 @@ class ShenzhenBaseDataLoaderDyn(PartitionedDataLoader, ABC):
             shuffle=(split == "TRAIN"),
             debug=debug
         )
+
+    def _get_category_names(self):
+        return {
+            "CLS": ["Normal", "Pancreas Cancer"] if self.split_config.binary_category else self.cfg.dataset.categories,
+            "SEG": ["Background", "Pancreas Lesion"] if self.split_config.binary_category else self.cfg.dataset.categories
+        }
 
     def _read_data_list(self):
         data_dir = self.cfg.dataset.data_dir
@@ -69,9 +73,9 @@ class ShenzhenBaseDataLoaderDyn(PartitionedDataLoader, ABC):
 
     @classmethod
     def _log_category_stats(cls, data_list, category_names, logger):
-        category_stats = {category: 0 for category in category_names}
+        category_stats = {category: 0 for category in category_names["CLS"]}
         for data_item in data_list:
-            category_stats[category_names[data_item["category"]]] += 1
+            category_stats[category_names["CLS"][data_item["category"]]] += 1
         logger.info(f"Category Stats (" +
                     ", ".join(f"{category}: {count}" for category, count in category_stats.items()) +
                     ")")
@@ -90,8 +94,7 @@ class ShenzhenBaseDataLoaderDyn(PartitionedDataLoader, ABC):
 
 class ShenzhenClsTrainDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
     def __init__(self, cfg, logger, seed, debug=False):
-        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False,
-                         split="TRAIN", binary_category_names=["Normal", "Abnormal"])
+        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split="TRAIN")
 
     def _get_transforms(self):
         roi_keys = ['roi_a', 'roi_p', 'roi_d'] + (['crop_roi'] if self.cfg.preprocess.crop_roi else [])
@@ -122,7 +125,7 @@ class ShenzhenClsTrainDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
                 keys=['roi_a', 'roi_p', 'roi_d'],
                 name='mask',
                 valid_labels_key='valid_rois',
-                soft_mask=True
+                ensemble_method='average'
             ),
             # Crop the non-empty part of the image
             mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
@@ -211,8 +214,7 @@ class ShenzhenClsTrainDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
 
 class ShenzhenClsEvalDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
     def __init__(self, cfg, logger, debug=False, keep_meta=False, split="TEST"):
-        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta,
-                         split=split, binary_category_names=["Normal", "Abnormal"])
+        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=split)
 
     def _get_transforms(self):
         roi_keys = ['roi_a', 'roi_p', 'roi_d'] + (['crop_roi'] if self.cfg.preprocess.crop_roi else [])
@@ -241,7 +243,7 @@ class ShenzhenClsEvalDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
                 keys=['roi_a', 'roi_p', 'roi_d'],
                 name='mask',
                 valid_labels_key='valid_rois',
-                soft_mask=True
+                ensemble_method='average'
             ),
             # Crop the non-empty part of the image
             mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
@@ -265,8 +267,7 @@ class ShenzhenClsEvalDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
 
 class ShenzhenSegTrainDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
     def __init__(self, cfg, logger, seed, debug=False):
-        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False,
-                         split="TRAIN", binary_category_names=["Background", "Pancreas Lesion"])
+        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split="TRAIN")
 
     def _get_transforms(self):
         roi_keys = ['roi_a', 'roi_p', 'roi_d'] + (['crop_roi'] if self.cfg.preprocess.crop_roi else [])
@@ -297,7 +298,7 @@ class ShenzhenSegTrainDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
                 keys=['roi_a', 'roi_p', 'roi_d'],
                 name='mask',
                 valid_labels_key='valid_rois',
-                soft_mask=True
+                ensemble_method='average'
             ),
             # Make the binary mask discrete for segmentation task
             mt.AsDiscreted(keys='mask', threshold=0.5),
@@ -364,8 +365,7 @@ class ShenzhenSegTrainDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
 
 class ShenzhenSegEvalDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
     def __init__(self, cfg, logger, debug=False, keep_meta=False, split="TEST"):
-        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta,
-                         split=split, binary_category_names=["Background", "Pancreas Lesion"])
+        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=split)
 
     def _get_transforms(self):
         roi_keys = ['roi_a', 'roi_p', 'roi_d'] + (['crop_roi'] if self.cfg.preprocess.crop_roi else [])
@@ -394,7 +394,7 @@ class ShenzhenSegEvalDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
                 keys=['roi_a', 'roi_p', 'roi_d'],
                 name='mask',
                 valid_labels_key='valid_rois',
-                soft_mask=True
+                ensemble_method='average'
             ),
             # Make the binary mask discrete for segmentation task
             mt.AsDiscreted(keys='mask', threshold=0.5),

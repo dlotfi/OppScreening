@@ -10,7 +10,7 @@ class MultiLabelToBinaryMaskd(Ensembled):
             keys: KeysCollection,
             name: str,
             valid_labels_key: str,
-            soft_mask: bool = False,
+            ensemble_method: str
     ):
         """
         A MONAI transform to ensemble multiple binary masks into a single binary mask.
@@ -19,25 +19,33 @@ class MultiLabelToBinaryMaskd(Ensembled):
             keys: the keys to be ensembled.
             name: the key to store the ensembled mask.
             valid_labels_key: the key containing the valid labels.
-            soft_mask: whether to generate a soft mask or a hard binary mask.
+            ensemble_method: how to ensemble the masks. One of "majority-voting", "union", "intersection", "average".
         """
         ensemble_keys = (valid_labels_key,) + ensure_tuple(keys)
         super().__init__(ensemble_keys, output_key=name, ensemble=self._ensemble)
         self.valid_labels_key = valid_labels_key
-        self.soft_mask = soft_mask
+        if ensemble_method not in ["majority-voting", "union", "intersection", "average"]:
+            raise ValueError(f"Invalid ensemble_method: {ensemble_method}")
+        self.ensemble_method = ensemble_method
 
     def _ensemble(self, data):
         valid_labels = data[0]
         masks = data[1:]
         if not any(valid_labels):
-            ensembled_mask = torch.zeros_like(masks[0])  # Shape: (1, H, W, D)
-        else:
-            valid_masks = [t for t, v in zip(masks, valid_labels) if v]
-            valid_masks = torch.cat(valid_masks, dim=0)
+            return torch.zeros_like(masks[0])  # Shape: (1, H, W, D)
+        valid_masks = [t for t, v in zip(masks, valid_labels) if v]
+        valid_masks = torch.cat(valid_masks, dim=0)
+        sum_mask = valid_masks.sum(dim=0, keepdim=True)
+        num_valid_labels = sum(valid_labels)
+        if self.ensemble_method == "average":
             # Create a soft mask, the values can be roughly interpreted as the probability of the pixel being foreground
-            avg_mask = valid_masks.mean(dim=0, keepdim=True)
-            num_valid_labels = sum(valid_labels)
-            ensembled_mask = avg_mask if self.soft_mask else (avg_mask > num_valid_labels / 2).to(torch.uint8)
+            ensembled_mask = sum_mask / num_valid_labels
+        elif self.ensemble_method == "majority-voting":
+            ensembled_mask = (sum_mask > num_valid_labels / 2).to(torch.uint8)
+        elif self.ensemble_method == "union":
+            ensembled_mask = (sum_mask > 0).to(torch.uint8)
+        elif self.ensemble_method == "intersection":
+            ensembled_mask = (sum_mask == num_valid_labels).to(torch.uint8)
         return ensembled_mask  # Shape: (1, H, W, D)
 
 

@@ -16,6 +16,10 @@ class ClsEvaluator(DefaultEvaluator):
     def __init__(self, cfg, debug: bool, output_results: bool, **kwargs):
         super().__init__(cfg, debug, output_results, **kwargs)
         self.prob_aggregator = ProbabilityAggregator(cfg.eval.prob_aggregator)
+        self.category_names = self.eval_loader.category_names
+        self.num_classes = self.cfg.model.num_classes
+        assert self.num_classes == len(self.category_names["CLS"]), \
+            f"Number of classes ({self.num_classes}) does not match number of categories ({len(self.category_names['CLS'])})"
 
     @classmethod
     def build_eval_loader(cls, cfg, logger, debug):
@@ -25,12 +29,12 @@ class ClsEvaluator(DefaultEvaluator):
     def build_metrics(cls, cfg, category_names):
         return [
             # Using patch-level f1-score macro average as main metric (for model selection)
-            ConfMatMetric(name="Patch_ConfMat", category_names=category_names, value_avg="macro",
+            ConfMatMetric(name="Patch_ConfMat", category_names=category_names["CLS"], value_avg="macro",
                           metric_name=["f1_score", "precision", "recall", "accuracy"]),
-            AUROCMetric(name="Patch_AUROC", category_names=category_names),
-            ConfMatMetric(name="ConfMat", category_names=category_names,
+            AUROCMetric(name="Patch_AUROC", category_names=category_names["CLS"]),
+            ConfMatMetric(name="ConfMat", category_names=category_names["CLS"],
                           metric_name=["f1_score", "precision", "recall", "accuracy"]),
-            AUROCMetric(name="AUROC", category_names=category_names),
+            AUROCMetric(name="AUROC", category_names=category_names["CLS"]),
         ]
 
     def _get_patch_label(self, inputs, labels):
@@ -47,18 +51,14 @@ class ClsEvaluator(DefaultEvaluator):
 
         output_dir = os.path.join(self.cfg.run_dir, "results")
         csv_path = os.path.join(output_dir, 'volume_preds.csv')
-        num_classes = volume_probs.size(-1)
-        category_names = self.eval_loader.category_names
-        assert num_classes == len(category_names), \
-            f"Number of classes ({num_classes}) does not match number of categories ({len(category_names)})"
 
         # Convert to regular Tensors (no embedded meta), otherwise saver will ignore provided metadata.
         patch_labels = torch.Tensor(patch_labels)
         patch_probs = torch.Tensor(patch_probs)
 
         # Dynamically create separate keys for each label and probability channel
-        saver_keys = [f"label_{c}" for c in range(num_classes)] + \
-            [f"prob_{c}" for c in range(num_classes)]
+        saver_keys = [f"label_{c}" for c in range(self.num_classes)] + \
+            [f"prob_{c}" for c in range(self.num_classes)]
 
         saver = SaveImaged(
             keys=saver_keys,
@@ -79,7 +79,7 @@ class ClsEvaluator(DefaultEvaluator):
         for i in range(batch_size):
             meta_dict = dict(batch_data['image'][i].meta)
             sample_dict = {}
-            for c, cat_name in enumerate(category_names):
+            for c, cat_name in enumerate(self.category_names["CLS"]):
                 # Create a separate meta for each channel
                 label_meta = {**meta_dict, "key": f"{cat_name}_label"}
                 prob_meta = {**meta_dict, "key": f"{cat_name}_prob"}
@@ -91,7 +91,7 @@ class ClsEvaluator(DefaultEvaluator):
             filename = os.path.basename(get_filename_from_meta(meta_dict))
             rows.append([filename] + volume_probs[i].tolist())
 
-        columns = ["File Name"] + category_names
+        columns = ["File Name"] + self.category_names["CLS"]
         pd.DataFrame(rows, columns=columns).to_csv(
             csv_path, index=False, mode='a', header=not os.path.exists(csv_path))
 
@@ -134,25 +134,25 @@ class ClsEvaluator(DefaultEvaluator):
                 # Combine into binary probabilities [normal, abnormal]
                 patch_probs = torch.cat([normal_probs, abnormal_probs], dim=-1)  # Shape: (B, H_p, W_p, D_p, 2)
 
-            num_classes = patch_probs.size(-1)
-
             # Get patch class predictions and patch_labels in one-hot format
             patch_preds = torch.argmax(patch_probs, dim=-1)  # Shape: (B, H_p, W_p, D_p)
-            patch_preds = F.one_hot(patch_preds, num_classes=num_classes)  # Shape: (B, H_p, W_p, D_p, N)
-            patch_labels = F.one_hot(patch_labels, num_classes=num_classes)  # Shape: (B, H_p, W_p, D_p, N)
+            patch_preds = F.one_hot(patch_preds, num_classes=self.num_classes)  # Shape: (B, H_p, W_p, D_p, N)
+            patch_labels = F.one_hot(patch_labels, num_classes=self.num_classes)  # Shape: (B, H_p, W_p, D_p, N)
 
             volume_probs = self.prob_aggregator.get_aggregated_probs(patch_probs)  # Shape: (B, N)
             volume_preds = torch.argmax(volume_probs, dim=1)  # Shape: (B)
-            volume_preds = F.one_hot(volume_preds, num_classes=num_classes)  # Shape: (B, N)
-            labels = F.one_hot(labels, num_classes=num_classes)  # Shape: (B, N)
+            volume_preds = F.one_hot(volume_preds, num_classes=self.num_classes)  # Shape: (B, N)
+            labels = F.one_hot(labels, num_classes=self.num_classes)  # Shape: (B, N)
 
             for metric in self.metrics:
                 if metric.name.startswith("Patch"):
                     # Compute patch-level metrics
                     if metric.require_binarized_pred:
-                        metric.accumulate(patch_preds.view(-1, num_classes), patch_labels.view(-1, num_classes))
+                        metric.accumulate(patch_preds.view(-1, self.num_classes),
+                                          patch_labels.view(-1, self.num_classes))
                     else:
-                        metric.accumulate(patch_probs.view(-1, num_classes), patch_labels.view(-1, num_classes))
+                        metric.accumulate(patch_probs.view(-1, self.num_classes),
+                                          patch_labels.view(-1, self.num_classes))
                 else:
                     # Compute volume-level metrics
                     if metric.require_binarized_pred:

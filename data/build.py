@@ -1,6 +1,7 @@
 from .shenzhen.loader_dyn import ShenzhenClsEvalDataLoaderDyn, ShenzhenClsTrainDataLoaderDyn, \
     ShenzhenSegEvalDataLoaderDyn, ShenzhenSegTrainDataLoaderDyn
 from .shenzhen.loader import ShenzhenSegEvalDataLoader, ShenzhenSegTrainDataLoader
+from .shenzhen.loader_multi import ShenzhenSegMultiLabelTrainDataLoader, ShenzhenSegMultiLabelEvalDataLoader
 from .trials.loader import TriALSSegEvalDataLoader, TriALSSegTrainDataLoader
 
 
@@ -10,6 +11,8 @@ def get_train_loader(cfg, logger, seed, debug):
             return ShenzhenClsTrainDataLoaderDyn(cfg, logger, seed, debug)
         elif cfg.task == "Segmentation":
             return ShenzhenSegTrainDataLoaderDyn(cfg, logger, seed, debug)
+    if cfg.dataset.name == "Shenzhen_Hospital_MultiLabel" and cfg.task == "Segmentation":
+            return ShenzhenSegMultiLabelTrainDataLoader(cfg, logger, seed, debug)
     if cfg.dataset.name == "Shenzhen_Hospital" and cfg.task == "Segmentation":
             return ShenzhenSegTrainDataLoader(cfg, logger, seed, debug)
     if cfg.dataset.name == "TriALS" and cfg.task == "Segmentation":
@@ -23,6 +26,8 @@ def get_eval_loader(cfg, logger, debug, **kwargs):
             return ShenzhenClsEvalDataLoaderDyn(cfg, logger, debug, **kwargs)
         elif cfg.task == "Segmentation":
             return ShenzhenSegEvalDataLoaderDyn(cfg, logger, debug, **kwargs)
+    if cfg.dataset.name == "Shenzhen_Hospital_MultiLabel" and cfg.task == "Segmentation":
+            return ShenzhenSegMultiLabelEvalDataLoader(cfg, logger, debug, **kwargs)
     if cfg.dataset.name == "Shenzhen_Hospital" and cfg.task == "Segmentation":
             return ShenzhenSegEvalDataLoader(cfg, logger, debug, **kwargs)
     if cfg.dataset.name == "TriALS" and cfg.task == "Segmentation":

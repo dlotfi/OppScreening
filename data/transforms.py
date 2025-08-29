@@ -1,7 +1,7 @@
 import os
 import warnings
 from abc import abstractmethod
-from typing import Sequence, Optional, Callable
+from typing import Sequence, Optional, Callable, Mapping, Hashable
 
 import monai.transforms as mt
 import numpy as np
@@ -129,15 +129,21 @@ class RandomPatchd(mt.RandCropByPosNegLabeld):
                  patch_fg_num: int,
                  image_key: str = None,
                  mask_key: str = None,
+                 mask_key_index: int | None = None,
                  fg_indices_key: str = None,
                  bg_indices_key: str = None):
         if mask_key is None:
             assert fg_indices_key is not None and bg_indices_key is not None, \
                 "fg_indices_key and bg_indices_key must be provided when mask_key is None"
         assert 0 <= patch_fg_num <= patch_per_sample, "patch_fg_num must be in [0, patch_per_sample]"
+
+        self.mask_key = mask_key
+        self.mask_key_index = mask_key_index
+        self.temp_mask_key = "_temp_mask_for_cropping" if mask_key_index is not None else None
+
         super().__init__(
             keys=keys,
-            label_key=mask_key,
+            label_key=self.temp_mask_key or self.mask_key,
             spatial_size=patch_size,
             fg_indices_key=fg_indices_key,
             bg_indices_key=bg_indices_key,
@@ -147,6 +153,24 @@ class RandomPatchd(mt.RandCropByPosNegLabeld):
             allow_smaller=False,
             image_key=image_key
         )
+
+    def __call__(self, data: Mapping[Hashable, torch.Tensor], lazy: bool | None = None):
+        if self.mask_key_index is None:
+            return super().__call__(data, lazy)
+
+        d = dict(data)
+        # Create a temporary mask with the specified channel
+        d[self.temp_mask_key] = d[self.mask_key][self.mask_key_index:self.mask_key_index + 1]
+
+        # Call the parent transform
+        result = super().__call__(d, lazy)
+
+        # Clean up the temporary mask key
+        for item in ensure_tuple(result):
+            if self.temp_mask_key in item:
+                del item[self.temp_mask_key]
+
+        return result
 
 
 class SafeSaveImaged(TransformsBundle):
@@ -494,5 +518,3 @@ class FgBgThresholdToIndicesd(mt.FgBgToIndicesd):
             image_threshold=image_threshold,
             output_shape=output_shape,
         )
-
-

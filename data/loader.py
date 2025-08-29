@@ -17,6 +17,7 @@ class PartitionedDataLoader(DataLoader, ABC):
         self.split_config = split_config
         self.logger = logger
         self.debug = debug
+        self.category_names = self._get_category_names()
         # Get transforms from child class implementation
         self.transforms = self._get_transforms()
         self.transforms = [t for t in self.transforms if t is not None]
@@ -63,6 +64,10 @@ class PartitionedDataLoader(DataLoader, ABC):
         )[get_rank()]
 
     @abstractmethod
+    def _get_category_names(self):
+        raise NotImplementedError("Subclasses must implement this method")
+
+    @abstractmethod
     def _get_transforms(self) -> List:
         raise NotImplementedError("Subclasses must implement this method")
 
@@ -76,7 +81,6 @@ class GenericBaseDataLoader(PartitionedDataLoader, ABC):
         self.split = split
         self.eval_fold = cfg.eval.fold
         split_config = cfg.train if split == "TRAIN" else cfg.eval
-        self.category_names = cfg.dataset.categories
         super().__init__(
             cfg=cfg,
             split_config=split_config,
@@ -86,6 +90,9 @@ class GenericBaseDataLoader(PartitionedDataLoader, ABC):
             shuffle=(split == "TRAIN"),
             debug=debug
         )
+
+    def _get_category_names(self):
+        return { "CLS": self.cfg.dataset.categories }
 
     def _read_data_list(self):
         data_dir = self.cfg.dataset.data_dir

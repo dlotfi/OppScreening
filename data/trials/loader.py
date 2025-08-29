@@ -14,7 +14,6 @@ class TriALSBaseDataLoader(PartitionedDataLoader, ABC):
         self.split = split
         self.keep_meta = keep_meta
         split_config = cfg.train if split == "TRAIN" else cfg.eval
-        self.category_names = cfg.dataset.categories
         super().__init__(
             cfg=cfg,
             split_config=split_config,
@@ -23,6 +22,12 @@ class TriALSBaseDataLoader(PartitionedDataLoader, ABC):
             shuffle=(split == "TRAIN"),
             debug=debug
         )
+
+    def _get_category_names(self):
+        return {
+            "CLS": self.cfg.dataset.categories,
+            "SEG": self.cfg.dataset.categories
+        }
 
     def _read_data_list(self):
         data_dir = self.cfg.dataset.data_dir

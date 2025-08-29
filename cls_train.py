@@ -25,7 +25,7 @@ class ClsTrainer(DefaultTrainer):
         label_counts = torch.bincount(labels, minlength=self.cfg.model.num_classes)
         label_stats = {}
         for i, count in enumerate(label_counts):
-            label_stats[self.train_loader.category_names[i]] = count.item()
+            label_stats[self.train_loader.category_names["CLS"][i]] = count.item()
         batch_stats['label_stats'] = label_stats
         return batch_stats
 

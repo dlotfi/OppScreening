@@ -65,7 +65,7 @@ class DefaultEvaluator:
         return build_loss(cfg.loss, cfg.deterministic_algorithms)
 
     @classmethod
-    def build_metrics(cls, cfg, category_names: List[str]) -> List[MetricBase]:
+    def build_metrics(cls, cfg, category_names) -> List[MetricBase]:
         return [
             CumulativeMetricWrapper(LossMetric(cls.build_loss(cfg)), name="Loss")
         ]

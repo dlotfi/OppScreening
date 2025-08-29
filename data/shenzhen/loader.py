@@ -16,14 +16,12 @@ from data.loader import PartitionedDataLoader
 class ShenzhenBaseDataLoader(PartitionedDataLoader, ABC):
     """
     Base class for data loaders for Shenzhen dataset.
-    In this class and all its subclasses, the mask are assumed to be binary and aligned with the image.
+    In this class and all its subclasses, the masks are assumed to be binary and aligned with the image.
     """
-    def __init__(self, cfg, logger, seed, debug, keep_meta, split, binary_category_names):
+    def __init__(self, cfg, logger, seed, debug, keep_meta, split):
         self.split = split
         self.keep_meta = keep_meta
         split_config = cfg.train if split == "TRAIN" else cfg.eval
-        self.category_names = binary_category_names \
-            if split_config.binary_category else cfg.dataset.categories
         super().__init__(
             cfg=cfg,
             split_config=split_config,
@@ -32,6 +30,12 @@ class ShenzhenBaseDataLoader(PartitionedDataLoader, ABC):
             shuffle=(split == "TRAIN"),
             debug=debug
         )
+
+    def _get_category_names(self):
+        return {
+            "CLS": ["Normal", "Pancreas Cancer"] if self.split_config.binary_category else self.cfg.dataset.categories,
+            "SEG": ["Background", "Pancreas Lesion"] if self.split_config.binary_category else self.cfg.dataset.categories
+        }
 
     def _read_data_list(self):
         data_dir = self.cfg.dataset.data_dir
@@ -69,9 +73,9 @@ class ShenzhenBaseDataLoader(PartitionedDataLoader, ABC):
 
     @classmethod
     def _log_category_stats(cls, data_list, category_names, logger):
-        category_stats = {category: 0 for category in category_names}
+        category_stats = {category: 0 for category in category_names["CLS"]}
         for data_item in data_list:
-            category_stats[category_names[data_item["category"]]] += 1
+            category_stats[category_names["CLS"][data_item["category"]]] += 1
         logger.info(f"Category Stats (" +
                     ", ".join(f"{category}: {count}" for category, count in category_stats.items()) +
                     ")")
@@ -90,8 +94,7 @@ class ShenzhenBaseDataLoader(PartitionedDataLoader, ABC):
 
 class ShenzhenSegEvalDataLoader(ShenzhenBaseDataLoader):
     def __init__(self, cfg, logger, debug=False, keep_meta=False, split="TEST"):
-        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta,
-                         split=split, binary_category_names=["Background", "Pancreas Lesion"])
+        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=split)
 
     def _get_transforms(self):
         roi_keys = ['mask'] + (['crop_roi'] if self.cfg.preprocess.crop_roi else [])
@@ -119,7 +122,7 @@ class ShenzhenSegEvalDataLoader(ShenzhenBaseDataLoader):
             mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
             # Crop the ROI (Pancreas and its surrounding area) if provided
             mt.CropForegroundd(
-                keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin, allow_smaller=True
+                keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True
             ) if self.cfg.preprocess.crop_roi else None,
             # Multiply 'mask' by 'category' to create a class-specific mask
             MultiplyMaskByCatd(mask_key='mask', category_key='category'),
@@ -137,8 +140,7 @@ class ShenzhenSegEvalDataLoader(ShenzhenBaseDataLoader):
 
 class ShenzhenSegTrainDataLoader(ShenzhenBaseDataLoader):
     def __init__(self, cfg, logger, seed, debug=False):
-        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False,
-                         split="TRAIN", binary_category_names=["Background", "Pancreas Lesion"])
+        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split="TRAIN")
 
     def _get_transforms(self):
         roi_keys = ['mask'] + (['crop_roi'] if self.cfg.preprocess.crop_roi else [])
@@ -173,9 +175,7 @@ class ShenzhenSegTrainDataLoader(ShenzhenBaseDataLoader):
             ) if self.debug else None,
             # Crop the ROI (Pancreas and its surrounding area) if provided
             mt.CropForegroundd(
-                keys=keys, source_key='crop_roi',
-                margin=self.cfg.preprocess.crop_roi_margin or 0,
-                allow_smaller=True
+                keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True
             ) if self.cfg.preprocess.crop_roi else None,
             # DEBUGGING: Log image shape after cropping ROI
             mt.DataStatsd(

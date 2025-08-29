@@ -11,12 +11,12 @@ def build_loss(loss_cfg, deterministic_algorithms):
     if loss_name == 'crossentropy':
         if loss_cfg.bce:
             # BCEWithLogitsLoss supports deterministic
-            loss_class = nn.BCEWithLogitsLoss
+            loss = nn.BCEWithLogitsLoss(pos_weight=to_tensor(loss_cfg.weight))
         else:
             loss_class = DeterministicCrossEntropyLoss if deterministic_algorithms else nn.CrossEntropyLoss
-        loss = loss_class(
-            weight=to_tensor(loss_cfg.weight),
-        )
+            loss = loss_class(
+                weight=to_tensor(loss_cfg.weight),
+            )
     elif loss_name == 'focal':
         loss = FocalLoss(
             gamma=loss_cfg.gamma or 2.0,

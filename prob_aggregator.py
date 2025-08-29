@@ -65,8 +65,8 @@ class ProbabilityAggregator:
         then optionally weighted and are always re-normalized to form a valid
         probability distribution.
         """
-        probs = probs.flatten(start_dim=1, end_dim=-2)
-        aggregated_scores = probs.mean(dim=1)
+        probs = probs.flatten(start_dim=1, end_dim=-2)  # (B, H*W*D, N)
+        aggregated_scores = probs.mean(dim=1)  # (B, N)
 
         aggregated_scores = self._apply_class_weights(class_weights, aggregated_scores)
         normalized_scores = self._normalize_scores(aggregated_scores)
