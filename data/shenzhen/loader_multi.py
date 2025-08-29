@@ -5,8 +5,9 @@ import pandas as pd
 import monai.transforms as mt
 
 import data.transforms as t
+from data.shenzhen.common import get_dataset_categories
 from data.shenzhen.loader import ShenzhenBaseDataLoader
-from data.utils import get_key, get_filename_from_data
+from data.shenzhen.transforms import Augmentationsd, LogImageShaped
 
 
 class ShenzhenSegMultiLabelBaseDataLoader(ShenzhenBaseDataLoader, ABC):
@@ -27,12 +28,10 @@ class ShenzhenSegMultiLabelBaseDataLoader(ShenzhenBaseDataLoader, ABC):
             split=split
         )
 
-
     def _get_category_names(self):
-        return {
-            "CLS": ["Normal", "Pancreas Cancer"] if self.split_config.binary_category else self.cfg.dataset.categories,
-            "SEG": self.cfg.dataset.roi_names
-        }
+        category_names = get_dataset_categories(self.cfg, self.split_config.binary_category)
+        category_names["SEG"] = self.cfg.dataset.roi_names
+        return category_names
 
     def _read_data_list(self):
         data_dir = self.cfg.dataset.data_dir
@@ -96,11 +95,7 @@ class ShenzhenSegMultiLabelEvalDataLoader(ShenzhenSegMultiLabelBaseDataLoader):
                 log_stats=self.logger.name if self.debug else False
             ),
             # DEBUGGING: Log image shape and path after loading
-            mt.DataStatsd(
-                keys='image', name=self.logger.name, prefix='Loaded Image',
-                additional_info=get_filename_from_data,
-                data_type=False, data_shape=True, value_range=False, data_value=False,
-            ) if self.debug else None,
+            LogImageShaped(name=self.logger.name, include_filename=True, prefix='Loaded Image', enabled=self.debug),
             # Crop the non-empty part of the image
             mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
             # Merge (union) all crop_rois if multiple are provided
@@ -114,9 +109,7 @@ class ShenzhenSegMultiLabelEvalDataLoader(ShenzhenSegMultiLabelBaseDataLoader):
             t.RenameItemsd(mappings={'category': 'label'}),
             # DEBUGGING: Save images and masks for debugging purposes
             t.SafeSaveImaged(
-                keys=keys,
-                output_dir=os.path.join(self.cfg.run_dir, "eval_saved_samples"),
-                suffix=get_key
+                keys=keys, output_dir=os.path.join(self.cfg.run_dir, "eval_saved_samples")
             ) if self.debug else None,
             t.DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not self.debug)
         ]
@@ -130,7 +123,6 @@ class ShenzhenSegMultiLabelTrainDataLoader(ShenzhenSegMultiLabelBaseDataLoader):
     def _get_transforms(self):
         roi_keys = ['mask'] + (['crop_roi'] if self.num_crop_rois > 0 else [])
         keys = ['image'] + roi_keys
-        interpolation_mode = ['bilinear'] + ['nearest'] * (len(keys) - 1)
 
         transforms = [
             t.DefaultInitTransformsd(
@@ -145,31 +137,21 @@ class ShenzhenSegMultiLabelTrainDataLoader(ShenzhenSegMultiLabelBaseDataLoader):
                 # log_stats=logger.name if debug else False
             ),
             # DEBUGGING: Log image shape and path after loading
-            mt.DataStatsd(
-                keys='image', name=self.logger.name, prefix='Loaded Image',
-                additional_info=get_filename_from_data,
-                data_type=False, data_shape=True, value_range=False, data_value=False,
-            ) if self.debug else None,
+            LogImageShaped(name=self.logger.name, include_filename=True, prefix='Loaded Image', enabled=self.debug),
             # Crop the non-empty part of the image
-            mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
-            # DEBUGGING: Log image shape after cropping the foreground
-            mt.DataStatsd(
-                keys='image', name=self.logger.name, prefix='Cropped Foreground Image',
-                data_type=False, data_shape=True, value_range=False, data_value=False,
-            ) if self.debug else None,
-            # Merge (union) all crop_rois if multiple are provided
-            mt.LabelToMaskd(
-                keys="crop_roi", select_labels=list(range(self.num_crop_rois)), merge_channels=True
-            ) if self.num_crop_rois > 1 else None,
+            mt.Compose([
+                mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
+                # DEBUGGING: Log image shape after cropping the foreground
+                LogImageShaped(name=self.logger.name, prefix='Cropped Foreground Image', enabled=self.debug),
+            ]),
             # Crop the ROI (Pancreas and its surrounding area) if provided
-            mt.CropForegroundd(
-                keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True
-            ) if self.num_crop_rois > 0 else None,
-            # DEBUGGING: Log image shape after cropping ROI
-            mt.DataStatsd(
-                keys='image', name=self.logger.name, prefix='Cropped ROI Image',
-                data_type=False, data_shape=True, value_range=False, data_value=False,
-            ) if self.num_crop_rois > 0 and self.debug else None,
+            mt.Compose([
+                # Merge (union) all crop_rois if multiple are provided
+                mt.LabelToMaskd(keys="crop_roi", select_labels=list(range(self.num_crop_rois)), merge_channels=True),
+                mt.CropForegroundd(keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True),
+                # DEBUGGING: Log image shape after cropping ROI
+                LogImageShaped(name=self.logger.name, prefix='Cropped ROI Image', enabled=self.debug),
+            ]) if self.num_crop_rois > 0 else None,
             # Random patch sampling
             t.RandomPatchd(
                 keys=keys,
@@ -180,33 +162,12 @@ class ShenzhenSegMultiLabelTrainDataLoader(ShenzhenSegMultiLabelBaseDataLoader):
                 patch_per_sample=self.cfg.train.patch_per_sample,
                 patch_fg_num=self.cfg.train.patch_fg_num
             ),
-            # Spatial Augmentations
-            mt.RandAffined(
-                keys=keys,
-                rotate_range=(0.1, 0.1, 0.1),  # rotate each axis ±0.1 radians
-                scale_range=(0.1, 0.1, 0.1),  # scale factor in [0.9, 1.1]
-                shear_range=(0.1, 0.1, 0.1),  # shear each axis ±0.1 radians
-                mode=interpolation_mode,
-                padding_mode="border",
-                prob=0.5,  # single probability for all affine transformations
-            ),
-            # mt.RandGridDistortiond(keys=keys, mode=interpolation_mode, distort_limit=0.02, prob=0.5),
-            mt.RandFlipd(keys=keys, prob=0.5, spatial_axis=0),
-            mt.RandFlipd(keys=keys, prob=0.5, spatial_axis=1),
-            mt.RandFlipd(keys=keys, prob=0.5, spatial_axis=2),
-            # Intensity Augmentations
-            mt.RandAdjustContrastd(keys='image', gamma=(0.7, 1.5), prob=0.5),
-            mt.RandShiftIntensityd(keys='image', offsets=0.05, prob=0.5),
-            # mt.RandHistogramShiftd(keys='image', num_control_points=(3, 5), prob=0.5),
-            mt.RandGaussianNoised(keys='image', mean=0, std=0.01, prob=0.5),
-            mt.RandGaussianSmoothd(
-                keys='image', sigma_x=(0, 0.5), sigma_y=(0, 0.5), sigma_z=(0, 0.5), prob=0.2),
+            # Apply augmentations
+            Augmentationsd(keys=keys),
             t.RenameItemsd(mappings={'category': 'label'}),
             # DEBUGGING: Save the images and masks for debugging purposes
             t.SafeSaveImaged(
-                keys=keys,
-                output_dir=os.path.join(self.cfg.run_dir, "train_saved_samples"),
-                suffix=get_key
+                keys=keys, output_dir=os.path.join(self.cfg.run_dir, "train_saved_samples")
             ) if self.debug else None,
             t.DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not self.debug)
         ]

@@ -180,14 +180,18 @@ class SafeSaveImaged(TransformsBundle):
     Args:
         keys: Keys to save from the input dictionary.
         output_dir: Directory to save the images.
-        suffix: Optional callable function to add a suffix to the filename.
+        key_suffix: add key suffix to the filename if True.
     """
-    def __init__(self, keys: KeysCollection, output_dir: str, suffix: Optional[Callable] = None):
+    def __init__(self, keys: KeysCollection, output_dir: str, key_suffix: bool = True):
         super().__init__(keys)
         self.output_dir = output_dir
-        self.suffix = suffix
+        self.suffix = self._get_key if key_suffix else None
         if is_main_process():
             os.makedirs(self.output_dir, exist_ok=True)
+
+    @staticmethod
+    def _get_key(data_item, key):
+        return f"_{key}"
 
     def get_transforms(self):
         return [
