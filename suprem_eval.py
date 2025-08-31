@@ -4,11 +4,11 @@ import numpy as np
 import torch
 
 from engine import parse_args_and_launch
-from seg_eval import SegEvaluator
+from seg_multi_eval import SegMultiLabelEvaluator
 from utils import load_config
 
 
-class SuPreMEvaluator(SegEvaluator):
+class SuPreMEvaluator(SegMultiLabelEvaluator):
     def __init__(self, cfg, debug: bool, output_results: bool, **kwargs):
         super().__init__(cfg, debug, output_results, **kwargs)
         self.num_instances = cfg.eval.num_instances or 1

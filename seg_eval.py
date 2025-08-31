@@ -18,39 +18,23 @@ class SegEvaluator(DefaultEvaluator):
         super().__init__(cfg, debug, output_results, **kwargs)
         self.prob_aggregator = ProbabilityAggregator(cfg.eval.prob_aggregator)
         self.category_names = self.eval_loader.category_names
-        self.multi_label = cfg.eval.multi_label_segmentation
         self.num_classes = self.cfg.model.num_classes
         # Expand single-logit binary model to 2 classes internally
         if self.num_classes == 1:
             self.num_classes = 2
         assert self.num_classes == len(self.category_names["SEG"]), \
             f"Number of classes ({self.num_classes}) does not match number of segmentation category names ({len(self.category_names['SEG'])})"
-        assert not self.multi_label or cfg.eval.binary_category, \
-            "Multi-Label evaluator only supports binary category classification."
-        if self.multi_label:
-            self.post_pred_transform = AsDiscrete(threshold=self.cfg.eval.threshold)
-            self.skip_saving_channels = [] # Save all channels
-        else:
-            self.post_pred_transform = AsDiscrete(argmax=True, to_onehot=self.num_classes)
-            self.skip_saving_channels = [0]  # Skip background by default
+        self.post_pred_transform = AsDiscrete(argmax=True, to_onehot=self.num_classes)
+        self.skip_saving_channels = [0]  # Skip background by default
 
     def _logits_to_seg_probs(self, volume_logits):
-        if self.multi_label:
-            return torch.sigmoid(volume_logits)
-        elif self.cfg.model.num_classes == 1:
+        if self.cfg.model.num_classes == 1:
             prob_pos = torch.sigmoid(volume_logits)
             prob_neg = 1 - prob_pos
             return torch.cat([prob_neg, prob_pos], dim=1)
-        else:
-            return F.softmax(volume_logits, dim=1)
+        return F.softmax(volume_logits, dim=1)
 
     def _seg_probs_to_cls_probs(self, volume_probs_seg):
-        if self.multi_label:
-            # Aggregate only target ROI into binary classification distribution
-            target_class_index = self.cfg.eval.target_class_index
-            target_probs = volume_probs_seg[:, target_class_index:target_class_index + 1]
-            volume_probs_seg = torch.cat([1 - target_probs, target_probs], dim=1)  # (B,2,H,W,D)
-
         return self.prob_aggregator.get_aggregated_probs(
             volume_probs_seg.permute(0, 2, 3, 4, 1)
         )

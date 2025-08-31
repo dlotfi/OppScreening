@@ -1,6 +1,7 @@
 import _suppress_warnings
 from engine import DefaultTrainer, parse_args_and_launch
 from seg_eval import SegEvaluator
+from seg_multi_eval import SegMultiLabelEvaluator
 from cls_train import ClsTrainer
 from utils import load_config
 
@@ -12,8 +13,9 @@ class SegTrainer(ClsTrainer):
     @classmethod
     def build_evaluator(cls, cfg, debug, logger, seed, device, model):
         eval_loader = cls.build_eval_loader(cfg, logger, debug)
-        return SegEvaluator(cfg, debug, output_results=False, logger=logger, seed=seed,
-                            device=device, eval_loader=eval_loader, model=model)
+        evaluator_class = SegMultiLabelEvaluator if cfg.eval.multi_label_segmentation else SegEvaluator
+        return evaluator_class(cfg, debug, output_results=False, logger=logger, seed=seed,
+                               device=device, eval_loader=eval_loader, model=model)
 
     def get_train_batch_stats(self, batch_data):
         return DefaultTrainer.get_train_batch_stats(self, batch_data)
