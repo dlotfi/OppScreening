@@ -37,11 +37,13 @@ def build_loss(loss_cfg, deterministic_algorithms):
     elif loss_name == 'kd':
         loss = KDLoss(
             temperature=loss_cfg.temperature,
-            weight=to_tensor(loss_cfg.weight)
+            weight=to_tensor(loss_cfg.weight),
+            multi_label=bool(loss_cfg.bce)
         )
     elif loss_name == 'proto':
         loss = ProtoLoss(
-            weight=to_tensor(loss_cfg.weight)
+            weight=to_tensor(loss_cfg.weight),
+            multi_label=bool(loss_cfg.bce)
         )
     else:
         raise ValueError(f"Loss {loss_cfg.name} not supported")
@@ -51,95 +53,133 @@ def build_loss(loss_cfg, deterministic_algorithms):
 class KDLoss(nn.Module):
     """
     Knowledge Distillation Loss.
+    - Multi-class (single-label): KLDiv between student log-probs and teacher probs at temperature T, with T^2 factor.
+    - Multi-label: BCEWithLogits with sigmoid targets at T (optional), with T^2 factor if logits are divided by T.
     """
-    def __init__(self, temperature, weight=None):
+    def __init__(
+            self,
+            temperature: float = 1.0,
+            weight: torch.Tensor | None = None,
+            multi_label: bool = False
+    ):
         super().__init__()
-        self.temperature = temperature
-        self.class_weight = weight
-        self.kd_loss = nn.KLDivLoss(reduction='none')
+        self.temperature = float(temperature)
+        self.register_buffer("class_weight", weight.clone() if weight is not None else None)
+        self.multi_label = multi_label
 
-    def forward(self, student_output, teacher_output, **kwargs):
+    def forward(self, student_output: torch.Tensor, teacher_output: torch.Tensor, **kwargs) -> torch.Tensor:
         """
         Args:
             student_output: a tensor of shape (B, C, D, H, W)
             teacher_output: a tensor of shape (B, C, D, H, W)
         """
-        soft_teacher_output = F.softmax(teacher_output / self.temperature, dim=1)
-        soft_student_output = F.log_softmax(student_output / self.temperature, dim=1)
-        loss = self.kd_loss(soft_student_output, soft_teacher_output)
+        T = self.temperature
+        if self.multi_label:
+            # Temperature scaling for multilabel is less standard; if dividing logits by T,
+            # we should include T^2 to preserve gradient scale.
+            s_logit = student_output / T
+            t_prob = torch.sigmoid(teacher_output / T)
 
-        if self.class_weight is not None:
-            loss = loss.sum(dim=1)  # Sum over channel dimension
-            with torch.no_grad():
-                teacher_pred = teacher_output.argmax(dim=1)
-            # Move weights to the correct device
-            self.class_weight = self.class_weight.to(teacher_pred.device)
-            # Create weight map by indexing with teacher predictions
-            weight = self.class_weight[teacher_pred]
-            loss = loss * weight
+            loss = F.binary_cross_entropy_with_logits(s_logit, t_prob, reduction="none")  # shape (B, C, ...)
 
-        loss = loss.mean()  # Average over batch and spatial dimensions
+            if self.class_weight is not None:
+                w = self.class_weight.to(loss.dtype).to(loss.device).view(1, -1, *([1] * (loss.ndim - 2)))
+                loss = loss * w
+
+            # batchmean-like normalization: average over batch, spatial, and classes equally
+            loss = loss.mean()
+        else:
+            # Multi-class KD: KLDiv between log_softmax(student/T) and softmax(teacher/T)
+            s_log_prob = F.log_softmax(student_output / T, dim=1)
+            t_prob = F.softmax(teacher_output / T, dim=1)
+
+            # Per-element KL with no reduction
+            kl = F.kl_div(s_log_prob, t_prob, reduction="none")  # (B, C, ...)
+
+            if self.class_weight is not None:
+                w = self.class_weight.to(kl.dtype).to(kl.device).view(1, -1, *([1] * (kl.ndim - 2)))
+                kl = kl * w
+
+            # batchmean normalization: sum over non-batch dims, average over batch
+            B = student_output.shape[0]
+            loss = kl.sum(dim=tuple(range(1, kl.ndim))).sum() / B
+
+        loss = loss * (T * T)
         return loss
 
 class ProtoLoss(nn.Module):
     """
     Prototype Similarity Loss.
+
+    For each class present in the batch, compute class prototypes for student/teacher
+    as the masked average of features per-sample, then match their cosine similarity
+    maps via MSE. Optionally weight classes via class_weight (shape [C]).
     """
-    def __init__(self, weight=None):
+    def __init__(
+            self,
+            weight: torch.Tensor | None = None,
+            multi_label: bool = False
+    ):
         super().__init__()
-        self.class_weight = weight
+        self.register_buffer("class_weight", weight.clone() if weight is not None else None)
+        self.multi_label = multi_label
 
     def forward(self, student_feature, teacher_feature, labels, **kwargs):
         """
         Args:
             student_feature: a tensor of shape (B, N, D, H, W)
             teacher_feature: a tensor of shape (B, N, D, H, W)
-            labels: a tensor of shape (B, 1, D, H, W) with class indices
+            labels: a tensor of shape (B, 1, D, H, W) with class indices for multi-class (single-label),
+                    or (B, C, D, H, W) one-hot for multi-label.
         """
         eps = 1e-5
-        num_spatial_dims = student_feature.ndim - 2
-        labels = labels[:, 0]  # (B, D, H, W)
+        spatial_dims = tuple(range(2, student_feature.ndim))
 
-        classes_in_batch = torch.unique(labels)
-        if classes_in_batch.numel() == 0:
-            return torch.tensor(0.0, device=student_feature.device)
+        if self.multi_label:
+            # For multi-label, labels are one-hot (B, C, D, H, W)
+            one_hot = labels.float()
+            C = one_hot.shape[1]
+        else:
+            # For multi-class, labels are (B, 1, D, H, W) with indices
+            idx = labels.squeeze(1).long()
+            C = int(idx.max().item()) + 1
+            one_hot = F.one_hot(idx, num_classes=C).movedim(-1, 1).float()
 
-        spatial_dims_for_sum = tuple(range(2, 2 + num_spatial_dims))
-        # print("Student Feature Shape: ", student_feature.shape)
-        # print("Labels Shape: ", labels.shape)
+        total_loss = torch.tensor(0.0, device=student_feature.device)
+        total_weight = torch.tensor(0.0, device=student_feature.device)
 
-        total_loss = 0.0
-        total_weight = 0.0
-        for i in classes_in_batch:
-            mask = (labels == i)
-            # print("Mask Shape: ", mask.shape)
-            samples_with_class = mask.view(mask.shape[0], -1).any(dim=1)
-            # print("Samples w/ Classes Shape: ", samples_with_class.shape)
+        for c in range(C):
+            mask = one_hot[:, c:c+1, ...]  # (B,1,...), float
+            # Identify samples having at least one voxel of class c
+            samples_with_class = mask.flatten(1).sum(dim=1) > 0  # (B,)
 
+            # Skip if no samples in the batch have this class
             if not samples_with_class.any():
-                continue  # Skip if no samples with this class
+                continue
 
-            s_feature_filtered = student_feature[samples_with_class]
-            t_feature_filtered = teacher_feature[samples_with_class]
-            # print("Student Feature Filtered Shape: ", s_feature_filtered.shape)
-            mask_filtered = mask[samples_with_class].unsqueeze(1)
-            # print("Mask Filtered Shape: ", mask_filtered.shape)
+            # Filter features and masks to only include relevant samples
+            s_feature_filtered = student_feature[samples_with_class]  # (B', N, ...)
+            t_feature_filtered = teacher_feature[samples_with_class]  # (B', N, ...)
+            mask_filtered = mask[samples_with_class]               # (B', 1, ...)
 
-            # Calculate prototypes for samples containing the class
-            proto_s = (s_feature_filtered * mask_filtered).sum(dim=spatial_dims_for_sum, keepdim=True) / \
-                      (mask_filtered.sum(dim=spatial_dims_for_sum, keepdim=True) + eps)
-            proto_t = (t_feature_filtered * mask_filtered).sum(dim=spatial_dims_for_sum, keepdim=True) / \
-                      (mask_filtered.sum(dim=spatial_dims_for_sum, keepdim=True) + eps)
+            # Per-sample voxel counts for class c, keepdim for broadcasting
+            counts = mask_filtered.sum(dim=spatial_dims, keepdim=True).clamp_min(1.0)  # (B',1,1,1,...) depending on dims
 
-            # Calculate similarity maps
-            sim_map_s = F.cosine_similarity(s_feature_filtered, proto_s, dim=1, eps=eps)
-            sim_map_t = F.cosine_similarity(t_feature_filtered, proto_t, dim=1, eps=eps)
+            # Prototypes per sample: masked average over spatial dims
+            proto_s = (s_feature_filtered * mask_filtered).sum(dim=spatial_dims, keepdim=True) / (counts + eps)  # (B', N, 1, 1, ...)
+            proto_t = (t_feature_filtered * mask_filtered).sum(dim=spatial_dims, keepdim=True) / (counts + eps)
 
-            class_loss = torch.mean((sim_map_s - sim_map_t) ** 2)
+            # Cosine similarity maps between features and their respective prototypes
+            # Cosine along channel N
+            sim_s = F.cosine_similarity(s_feature_filtered, proto_s, dim=1, eps=eps)  # (B', ...)
+            sim_t = F.cosine_similarity(t_feature_filtered, proto_t, dim=1, eps=eps)  # (B', ...)
+
+            # MSE over all voxels where class is present (or over all voxels; choose one)
+            # Here: average over all voxels in the filtered subset
+            class_loss = (sim_s - sim_t).pow(2).mean()
 
             if self.class_weight is not None:
-                self.class_weight = self.class_weight.to(student_feature.device)
-                w = self.class_weight[i]
+                w = self.class_weight[c].to(class_loss.dtype).to(class_loss.device)
                 total_loss += class_loss * w
                 total_weight += w
             else:
