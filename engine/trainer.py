@@ -4,7 +4,7 @@ import torch
 
 from data import get_train_loader, get_eval_loader
 from models import build_model, create_ddp_model
-from utils import get_torch_device, setup_logger, set_deterministic, average_stats, TensorboardWriter
+from utils import get_torch_device, setup_logger, set_deterministic, average_stats, TensorboardWriter, NameValuePair
 from .checkpoint import CheckpointSaver
 from .evaluator import DefaultEvaluator
 from .losses import build_loss
@@ -47,15 +47,13 @@ class DefaultTrainer:
             self.lr_scheduler = self.build_scheduler(self.cfg, self.optimizer)
         if not hasattr(self, "evaluator"):
             self.evaluator = self.build_evaluator(
-                self.cfg, self.debug, self.logger, self.seed,
-                self.device, self.model)
+                self.cfg, self.debug, self.logger, self.seed,  self.device, self.model)
         if not hasattr(self, "image_key"):
             self.image_key = 'image'
         if not hasattr(self, "label_key"):
             self.label_key = 'label'
         self.start_epoch = 1
-        self.best_metric = -1
-        self.main_metric = self.evaluator.metrics[0]  # Always assume the first metric is the main
+        self.best_metric = NameValuePair('', float('-inf'))
         self.best_epoch = -1
 
     @classmethod
@@ -115,18 +113,13 @@ class DefaultTrainer:
         """
         if resume and ckpt_path:
             extra_info = self.checkpoint_saver.load(ckpt_path, self.model, self.optimizer)
-            self.start_epoch = extra_info["epoch"] + 1
-            if extra_info["best_metric"] is not None:
-                main_metric_name, best_metric = \
-                    list(extra_info["best_metric"].items())[0]
-                if self.main_metric.fullname == main_metric_name:
-                    self.best_metric = best_metric
-                    self.best_epoch = extra_info["best_epoch"]
-                else:
-                    self.logger.warning(
-                        f"Main metric name '{self.main_metric.fullname}' does not "
-                        f"match the one in the checkpoint '{main_metric_name}'. ")
+            self.start_epoch = extra_info.get("epoch", 0) + 1
             self.logger.info(f"Resume training from epoch {self.start_epoch}...")
+            if "best_metric" in extra_info and "best_epoch" in extra_info:
+                self.best_metric = extra_info["best_metric"]
+                self.best_epoch = extra_info["best_epoch"]
+                self.logger.info(
+                    f"Best {self.best_metric.name} {self.best_metric.value:.4f} @ epoch '{self.best_epoch}'.")
         elif ckpt_path or self.cfg.model.weights_path:
             self.checkpoint_saver.load(
                 ckpt_path or self.cfg.model.weights_path, self.model, just_model_state=True)
@@ -216,21 +209,28 @@ class DefaultTrainer:
                 for k, v in m.get_values_to_write(metrics_data[m.name]):
                     self.writer.add_scalar(f"valid/{k}", v, epoch)
 
-            main_metric_value = self.main_metric.get_main_value(metrics_data[self.main_metric.name])
-            if main_metric_value > self.best_metric:
-                self.best_metric = main_metric_value
+            main_metric = self.evaluator.get_main_metric_name_value(metrics_data)
+            if main_metric.name != self.best_metric.name and self.best_epoch != -1:
+                self.best_metric = NameValuePair(main_metric.name, float('-inf'))
+                self.best_epoch = -1
+                self.logger.warning(
+                    f"Main metric has been changed from '{self.best_metric.name}' to '{main_metric.name}'. "
+                    f"Resetting the best metric value and epoch counter."
+                )
+            if main_metric.value > self.best_metric.value:
+                self.best_metric = main_metric
                 self.best_epoch = epoch
                 self.checkpoint_saver.save(
                     self.model, self.optimizer, epoch, metrics_data, "best",
-                    {self.main_metric.fullname: self.best_metric}, self.best_epoch)
+                    self.best_metric, self.best_epoch)
 
             self.checkpoint_saver.save(
                 self.model, self.optimizer, epoch, metrics_data, "final",
-                {self.main_metric.fullname: self.best_metric}, self.best_epoch)
+                self.best_metric, self.best_epoch)
 
             self.logger.info(
                 f"End of Epoch {epoch}, Total-Time (Train + Val): '{time.time() - start_time_epoch:.2f}' "
-                f"Best {self.main_metric.fullname} {self.best_metric:.4f} @ epoch '{self.best_epoch}'."
+                f"Best {self.best_metric.name} {self.best_metric.value:.4f} @ epoch '{self.best_epoch}'."
             )
 
             self.logger.info("-" * 40)

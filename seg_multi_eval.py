@@ -1,9 +1,10 @@
 import torch
 from monai.transforms import AsDiscrete
+from monai.utils import Average
 
 from engine import parse_args_and_launch
 from seg_eval import SegEvaluator
-from utils import load_config
+from utils import load_config, NameValuePair
 
 
 class SegMultiLabelEvaluator(SegEvaluator):
@@ -13,6 +14,12 @@ class SegMultiLabelEvaluator(SegEvaluator):
             "binary_category must be True for SegMultiLabelEvaluator."
         self.post_pred_transform = AsDiscrete(threshold=self.cfg.eval.threshold)
         self.skip_saving_channels = []  # Save all channels
+
+    def get_main_metric_name_value(self, metrics_data) -> NameValuePair:
+        main_metric = self.metrics[0]  # DiceScoreMetric
+        target_class_index = self.cfg.eval.target_class_index
+        return main_metric.get_name_value(
+            metrics_data[main_metric.name], average = Average.NONE, category_index=target_class_index)
 
     def _logits_to_seg_probs(self, volume_logits):
         return torch.sigmoid(volume_logits)

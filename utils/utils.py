@@ -1,6 +1,7 @@
 import os
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Tuple, Callable, Sequence, Dict
+from typing import Tuple, Callable, Sequence, Dict, Any
 
 import torch
 from monai.data import dense_patch_slices
@@ -173,3 +174,9 @@ def name_with_key_formatter(metadict: dict, *args):
     subject = get_filename_from_meta(metadict)
     key_name = metadict["key"]
     return {"subject": f"{subject}", "idx": key_name}
+
+
+@dataclass(frozen=True)
+class NameValuePair:
+    name: str
+    value: Any

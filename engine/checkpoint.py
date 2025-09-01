@@ -3,7 +3,7 @@ import inspect
 
 import torch
 
-from utils import get_rank
+from utils import get_rank, NameValuePair
 
 
 class CheckpointSaver:
@@ -13,8 +13,8 @@ class CheckpointSaver:
         self.checkpoint_dir = os.path.join(self.cfg.run_dir, "checkpoints")
         self.logger = logger
 
-    def save(self, model, optimizer, epoch, metrics_data, tag,
-             best_metric=None, best_epoch=None):
+    def save(self, model, optimizer, epoch: int, metrics_data, tag: str,
+             best_metric: NameValuePair = None, best_epoch: int = None):
         if self.distributed_rank != 0:
             return
         os.makedirs(self.checkpoint_dir, exist_ok=True)
@@ -27,7 +27,7 @@ class CheckpointSaver:
             'metrics': metrics_data
         }
         if best_metric is not None:
-            state['best_metric'] = best_metric,
+            state['best_metric'] = {best_metric.name: best_metric.value},
             state['best_epoch'] = best_epoch
         torch.save(state, checkpoint_path)
         self.logger.info(f"Checkpoint was saved to '{checkpoint_path}'")
@@ -74,12 +74,9 @@ class CheckpointSaver:
         optimizer_state = checkpoint.pop('optimizer')
         if optimizer is not None:
             optimizer.load_state_dict(optimizer_state)
-        extra_info = {
-            'config': checkpoint.pop('config'),
-            'epoch': checkpoint.pop('epoch'),
-            'best_metric': checkpoint.pop('best_metric', None),
-            'best_epoch': checkpoint.pop('best_epoch', None),
-            **checkpoint
-        }
         self.logger.info(f"Checkpoint was loaded from '{checkpoint_path}'")
-        return extra_info
+        if 'best_metric' in checkpoint:
+            # {METRIC_NAME: METRIC_VALUE} -> NameValuePair(METRIC_NAME, METRIC_VALUE)
+            checkpoint['best_metric'] = NameValuePair(
+                *next(iter(checkpoint['best_metric'].items())))
+        return checkpoint

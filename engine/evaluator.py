@@ -7,7 +7,7 @@ import torch
 
 from data import get_eval_loader
 from models import build_model, create_ddp_model
-from utils import get_torch_device, setup_logger, set_deterministic
+from utils import get_torch_device, setup_logger, set_deterministic, NameValuePair
 from .checkpoint import CheckpointSaver
 from .losses import build_loss
 from .metric import MetricBase, CumulativeMetricWrapper
@@ -69,6 +69,10 @@ class DefaultEvaluator:
         return [
             CumulativeMetricWrapper(LossMetric(cls.build_loss(cfg)), name="Loss")
         ]
+
+    def get_main_metric_name_value(self, metrics_data) -> NameValuePair:
+        main_metric = self.metrics[0]
+        return main_metric.get_name_value(metrics_data[main_metric.name])
 
     @torch.no_grad()
     def evaluate_batch(self, batch_data):
