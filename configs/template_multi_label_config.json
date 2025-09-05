@@ -1,0 +1,72 @@
+{
+    "seed": 42,
+    "deterministic_algorithms": true,
+    "run_dir": "DIRECTORY_TO_SAVE_LOGS_AND_RESULTS (OPTIONAL)",
+    "task": "Segmentation",  // "Classification", "Segmentation"
+    "dataset": {
+        "name": "DATASET_NAME",
+        "data_dir": "ROOT_DIR_OF_DATASET",
+        "roi_dir": "RELATIVE_PATH_TO_ROI_DIRECTORY (OPTIONAL)",
+        "ct_dir": "RELATIVE_PATH_TO_CT_DIRECTORY (OPTIONAL)",
+        "metadata_path": "PATH_TO_METADATA_CSV_FILE",
+        "categories": ["Normal", "PDAC", "Cystadenoma", "PNET", "SPT", "IPMN", "Other"],
+        "roi_names": ["spleen", "kidney_right", "kidney_left", "gall_bladder", "esophagus", "liver", "stomach", "aorta", "postcava", "portal_vein_and_splenic_vein", "pancreas", "adrenal_gland_right", "adrenal_gland_left", "duodenum", "hepatic_vessel", "lung_right", "lung_left", "colon", "intestine", "rectum", "bladder", "prostate", "femur_left", "femur_right", "celiac_truck", "kidney_tumor", "liver_tumor", "pancreas_tumor", "hepatic_vessel_tumor", "lung_tumor", "colon_tumor", "kidney_cyst"],
+        "image_postfix": null  // ("", "A", "P", or "D") or a list of postfixes (OPTIONAL)
+    },
+    "model": {
+        "name": "ARCHITECTURE_NAME",
+        "weights_path": "PATH_TO_WEIGHTS_FILE (OPTIONAL)",
+        "input_size": [64, 64, 64],
+        "num_classes": 32  // It should be the same number of roi_names
+    },
+    "preprocess": {
+        "spacing": [1.25, 1.25, 1.25],
+        "orientation": "RAS",
+        "intensity_range": [-175, 250],
+        "zscore_normalize": false,
+        "crop_roi_name": "pancreas",  // If specified, the ROI (e.g., Pancreas and its surrounding area) will be cropped from the image. Can be a list of names.
+        "crop_roi_margin": 75  // Margin around the ROI (OPTIONAL)
+    },
+    "train": {
+        "binary_category": true,
+        "loss": {
+            "name": "CrossEntropy+Dice",
+            "weight": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 10, 1, 1, 1, 1],
+            "bce": true  // Should be true for multi-label segmentation
+        },
+        "optimizer": {
+            "name": "Adam",
+            "lr": 1e-4,
+            "weight_decay": 1e-5
+        },
+        "scheduler": {
+            "name": "PolyLR"
+        },
+        "max_epochs": 100,
+        "batch_size": 8,
+        "num_workers": 8,
+        "cache_rate": 1.0,
+        "patch_size": [64, 64, 64],
+        "patch_per_sample": 4,
+        "patch_fg_num": 2,
+        "patch_fg_class_index": 27
+    },
+    "eval": {
+        "binary_category": true,  // Should be true for multi-label segmentation
+        "target_class_index": 27,
+        "multi_label_segmentation": true,  // Should be true for multi-label segmentation
+        "threshold": 0.5,
+        "prob_aggregator": {
+            "name": "power-mean",
+            "class_weights": [1, 10],
+            "p": 3
+        },
+        "split": "TEST",
+        "num_workers": 8,
+        "cache_rate": 1.0,
+        "sw_patch_size": [64, 64, 64],
+        "sw_batch_size": 16,
+        "sw_overlap": 0.25
+    }
+}
+

@@ -39,11 +39,19 @@
             "name": "CrossEntropy+Dice",
             "include_background": false
         },
-        "kd_loss": {
-            "name": "KDLoss",
-            "alpha": 0.5,
-            "temperature": 4.0
-        },
+        "kd_loss": [
+            {
+                "name": "KD",
+                "alpha": 10,
+                "temperature": 10.0,
+                "weight": [1, 10]
+            },
+            {
+                "name": "Proto",
+                "alpha": 1,
+                "weight": [1, 10]
+            }
+        ],
         "optimizer": {
             "name": "Adam",
             "lr": 1e-4,
