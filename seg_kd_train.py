@@ -5,7 +5,7 @@ from copy import deepcopy
 import torch
 
 from engine import parse_args_and_launch
-from losses import build_loss
+from losses import build_loss, MultiLossValue
 from models import build_model
 from seg_train import SegTrainer
 from data import get_train_loader
@@ -16,7 +16,7 @@ class SegKDTrainer(SegTrainer):
     def __init__(self, cfg, debug, **kwargs):
         super().__init__(cfg, debug, **kwargs)
         self.teacher_model = self.build_teacher_model(cfg).to(self.device)
-        self.kd_criterion = KDLosses(cfg, self.device)
+        self.kd_criterion = build_loss(cfg.train.kd_loss, cfg.deterministic_algorithms)
         # Load teacher model weights
         self.checkpoint_saver.load(cfg.teacher.weights_path, self.teacher_model, just_model_state=True)
         self.teacher_model.eval()
@@ -61,14 +61,24 @@ class SegKDTrainer(SegTrainer):
         teacher_images = batch_data[self.image_key].to(self.device)
         labels = batch_data[self.label_key].to(self.device)
         images = teacher_images[:, :1, ...]  # Use only the first channel for student model
-        with (torch.amp.autocast(self.device.type)):
+        with ((torch.amp.autocast(self.device.type))):
             student_preds, student_feats = self.model(images, return_features=True)
             with torch.no_grad():
                 teacher_preds, teacher_feats = self.teacher_model(teacher_images, return_features=True)
             loss_seg = self.criterion(student_preds, labels)
-            losses_kd, total_loss_kd = self.kd_criterion(
-                student_preds, teacher_preds, student_feats, teacher_feats, labels)
-            loss = loss_seg + total_loss_kd
+            loss_kd = self.kd_criterion(
+                student_output=student_preds,
+                teacher_output=teacher_preds,
+                student_feature=student_feats,
+                teacher_feature=teacher_feats,
+                labels=labels
+            )
+            if isinstance(loss_kd, MultiLossValue):
+                loss_kd_stat = {f"loss_{name.lower()}": val.item() for name, val in loss_kd}
+                loss_kd = loss_kd.total_loss
+            else:
+                loss_kd_stat = {'loss_kd': loss_kd.item()}
+            loss = loss_seg + loss_kd
         self.scaler.scale(loss).backward()
         self.scaler.step(self.optimizer)
         self.scaler.update()
@@ -76,39 +86,8 @@ class SegKDTrainer(SegTrainer):
         stats = self.get_train_batch_stats(batch_data)
         stats['batch_time'] = time.time() - start
         stats['loss_seg'] = loss_seg.item()
-        stats.update(KDLosses.get_stats(losses_kd))
+        stats.update(loss_kd_stat)
         return loss.item(), stats
-
-
-class KDLosses:
-    def __init__(self, cfg, device):
-        kd_loss_cfgs = cfg.train.kd_loss if isinstance(cfg.train.kd_loss, list) else [cfg.train.kd_loss]
-        self.kd_losses = [
-            (loss_cfg.name, build_loss(loss_cfg, cfg.deterministic_algorithms).to(device), loss_cfg.alpha)
-            for loss_cfg in kd_loss_cfgs
-        ]
-
-    def __call__(self, student_preds, teacher_preds, student_feats, teacher_feats, labels):
-        losses = []
-        total_loss = 0.0
-        for loss_name, criterion, alpha in self.kd_losses:
-            loss_val = criterion(
-                student_output=student_preds,
-                teacher_output=teacher_preds,
-                student_feature=student_feats,
-                teacher_feature=teacher_feats,
-                labels=labels
-            )
-            total_loss += loss_val * alpha
-            losses.append((loss_name, loss_val))
-        return losses, total_loss
-
-    @staticmethod
-    def get_stats(losses):
-        stats = {}
-        for loss_name, loss_val in losses:
-            stats[f'loss_{loss_name.lower()}'] = loss_val.item()
-        return stats
 
 
 def main(args):
