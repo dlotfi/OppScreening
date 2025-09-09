@@ -1,53 +1,6 @@
 import torch
 import torch.nn.functional as F
-from monai.losses import FocalLoss, DiceCELoss
 from torch import nn
-
-from utils import to_tensor
-
-
-def build_loss(loss_cfg, deterministic_algorithms):
-    loss_name = loss_cfg.name.lower()
-    if loss_name == 'crossentropy':
-        if loss_cfg.bce:
-            # BCEWithLogitsLoss supports deterministic
-            loss = nn.BCEWithLogitsLoss(pos_weight=to_tensor(loss_cfg.weight))
-        else:
-            loss_class = DeterministicCrossEntropyLoss if deterministic_algorithms else nn.CrossEntropyLoss
-            loss = loss_class(
-                weight=to_tensor(loss_cfg.weight),
-            )
-    elif loss_name == 'focal':
-        loss = FocalLoss(
-            gamma=loss_cfg.gamma or 2.0,
-            weight=to_tensor(loss_cfg.weight),
-            use_softmax=not loss_cfg.bce,
-            to_onehot_y=not loss_cfg.bce
-        )
-    elif loss_name == 'crossentropy+dice':
-        # MONAI DiceCELoss uses CrossEntropyLoss or BCEWithLogitsLoss based on the input dimensions
-        loss_class = DeterministicDiceCELoss if deterministic_algorithms and not loss_cfg.bce else DiceCELoss
-        loss = loss_class(
-            include_background=loss_cfg.include_background or bool(loss_cfg.bce),
-            to_onehot_y=not loss_cfg.bce,
-            sigmoid=bool(loss_cfg.bce),
-            softmax=not loss_cfg.bce,
-            weight=to_tensor(loss_cfg.weight)
-        )
-    elif loss_name == 'kd':
-        loss = KDLoss(
-            temperature=loss_cfg.temperature,
-            weight=to_tensor(loss_cfg.weight),
-            multi_label=bool(loss_cfg.bce)
-        )
-    elif loss_name == 'proto':
-        loss = ProtoLoss(
-            weight=to_tensor(loss_cfg.weight),
-            multi_label=bool(loss_cfg.bce)
-        )
-    else:
-        raise ValueError(f"Loss {loss_cfg.name} not supported")
-    return loss
 
 
 class KDLoss(nn.Module):
@@ -187,55 +140,3 @@ class ProtoLoss(nn.Module):
                 total_weight += 1.0
 
         return total_loss / total_weight
-
-
-class DeterministicCrossEntropyLoss(nn.Module):
-    def __init__(self, weight=None, reduction='mean', label_smoothing=0.0):
-        super().__init__()
-        self.weight = weight
-        self.reduction = reduction
-        self.label_smoothing = label_smoothing
-        # Standard CrossEntropyLoss is deterministic for 2D inputs
-        self.default_ce = nn.CrossEntropyLoss(
-            weight=self.weight,
-            reduction=self.reduction,
-            label_smoothing=self.label_smoothing
-        )
-
-    def forward(self, input, target):
-        # Use default CE for 2D inputs, which is deterministic
-        if input.dim() == 2:
-            return self.default_ce(input, target)
-
-        num_classes = input.shape[1]
-        # Reshape to 2D for CrossEntropy
-        # (B, C, D, H, W) -> (B*D*H*W, C)
-        input_2d = input.permute(0, *range(2, input.dim()), 1).reshape(-1, num_classes)
-        # (B, 1, D, H, W) -> (B*D*H*W)
-        target_2d = target.view(-1)
-
-        # Handle one-hot encoded targets
-        if input_2d.shape == target_2d.shape:
-            _, target_2d = target_2d.max(dim=1)
-
-        log_probs = F.log_softmax(input_2d, dim=1)
-
-        # Note: label_smoothing is not implemented for the manual path for simplicity
-        return F.nll_loss(
-            log_probs,
-            target_2d,
-            weight=self.weight,
-            reduction=self.reduction,
-        )
-
-class DeterministicDiceCELoss(DiceCELoss):
-    """
-    A version of DiceCELoss that uses a deterministic implementation of CrossEntropyLoss.
-    """
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        # Override the cross_entropy component with the deterministic version
-        self.cross_entropy = DeterministicCrossEntropyLoss(
-            weight=kwargs.get("weight"),
-            reduction=kwargs.get("reduction", "mean")
-        )

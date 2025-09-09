@@ -5,9 +5,9 @@ from copy import deepcopy
 import torch
 
 from engine import parse_args_and_launch
+from losses import build_loss
 from models import build_model
 from seg_train import SegTrainer
-from engine.losses import build_loss
 from data import get_train_loader
 from utils import average_stats, load_config
 

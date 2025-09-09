@@ -7,7 +7,8 @@ import torch.nn.functional as F
 from monai.transforms import SaveImaged
 
 from data import get_eval_loader
-from engine import DefaultEvaluator, AUROCMetric, ConfMatMetric, parse_args_and_launch
+from engine import DefaultEvaluator, parse_args_and_launch
+from metrics import ConfMatMetric, AUROCMetric
 from prob_aggregator import ProbabilityAggregator
 from utils import sliding_patch_inference, get_filename_from_meta, name_with_key_formatter, load_config
 
@@ -15,6 +16,7 @@ from utils import sliding_patch_inference, get_filename_from_meta, name_with_key
 class ClsEvaluator(DefaultEvaluator):
     def __init__(self, cfg, debug: bool, output_results: bool, **kwargs):
         super().__init__(cfg, debug, output_results, **kwargs)
+        assert cfg.task == "Classification", f"Task should be 'Classification', got '{cfg.task}'"
         self.prob_aggregator = ProbabilityAggregator(cfg.eval.prob_aggregator)
         self.category_names = self.eval_loader.category_names
         self.num_classes = self.cfg.model.num_classes
@@ -29,7 +31,7 @@ class ClsEvaluator(DefaultEvaluator):
     def build_metrics(cls, cfg, category_names):
         return [
             # Using patch-level f1-score macro average as main metric (for model selection)
-            ConfMatMetric(name="Patch_ConfMat", category_names=category_names["CLS"], value_avg="macro",
+            ConfMatMetric(name="Patch_ConfMat", category_names=category_names["CLS"],
                           metric_name=["f1_score", "precision", "recall", "accuracy"]),
             AUROCMetric(name="Patch_AUROC", category_names=category_names["CLS"]),
             ConfMatMetric(name="ConfMat", category_names=category_names["CLS"],

@@ -7,7 +7,8 @@ from monai.transforms import SaveImaged, AsDiscrete
 from monai.data import decollate_batch
 
 from data import get_eval_loader
-from engine import DefaultEvaluator, DiceScoreMetric, ConfMatMetric, AUROCMetric, parse_args_and_launch
+from engine import DefaultEvaluator, parse_args_and_launch
+from metrics import DiceScoreMetric, ConfMatMetric, AUROCMetric
 from prob_aggregator import ProbabilityAggregator
 from utils import name_with_key_formatter, get_filename_from_meta, load_config
 import pandas as pd
@@ -16,6 +17,7 @@ import pandas as pd
 class SegEvaluator(DefaultEvaluator):
     def __init__(self, cfg, debug: bool, output_results: bool, **kwargs):
         super().__init__(cfg, debug, output_results, **kwargs)
+        assert cfg.task == "Segmentation", f"Task should be 'Segmentation', got '{cfg.task}'"
         self.prob_aggregator = ProbabilityAggregator(cfg.eval.prob_aggregator)
         self.category_names = self.eval_loader.category_names
         self.num_classes = self.cfg.model.num_classes

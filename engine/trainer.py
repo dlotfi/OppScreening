@@ -3,11 +3,11 @@ import time
 import torch
 
 from data import get_train_loader, get_eval_loader
+from losses import build_loss
 from models import build_model, create_ddp_model
 from utils import get_torch_device, setup_logger, set_deterministic, average_stats, TensorboardWriter, NameValuePair
 from .checkpoint import CheckpointSaver
 from .evaluator import DefaultEvaluator
-from .losses import build_loss
 from .optimizers import build_optimizer
 from .schedulers import build_scheduler
 
@@ -164,6 +164,11 @@ class DefaultTrainer:
         stats['batch_time'] = time.time() - start
         return loss.item(), stats
 
+    def save_checkpoint(self, epoch, metrics_data, postfix):
+        self.checkpoint_saver.save(
+            self.model, self.optimizer, epoch, metrics_data, postfix, self.best_metric, self.best_epoch
+        )
+
     def train(self):
         self.logger.info(f"Start Training ...")
         # ---------------- training loop -----------------
@@ -220,13 +225,9 @@ class DefaultTrainer:
             if main_metric.value > self.best_metric.value:
                 self.best_metric = main_metric
                 self.best_epoch = epoch
-                self.checkpoint_saver.save(
-                    self.model, self.optimizer, epoch, metrics_data, "best",
-                    self.best_metric, self.best_epoch)
+                self.save_checkpoint(epoch, metrics_data, "best")
 
-            self.checkpoint_saver.save(
-                self.model, self.optimizer, epoch, metrics_data, "final",
-                self.best_metric, self.best_epoch)
+            self.save_checkpoint(epoch, metrics_data, "final")
 
             self.logger.info(
                 f"End of Epoch {epoch}, Total-Time (Train + Val): '{time.time() - start_time_epoch:.2f}' "

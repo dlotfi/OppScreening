@@ -7,10 +7,10 @@ import torch
 
 from data import get_eval_loader
 from models import build_model, create_ddp_model
+from losses import build_loss
+from metrics import MetricBase, CumulativeMetricWrapper
 from utils import get_torch_device, setup_logger, set_deterministic, NameValuePair
 from .checkpoint import CheckpointSaver
-from .losses import build_loss
-from .metric import MetricBase, CumulativeMetricWrapper
 
 
 class DefaultEvaluator:
