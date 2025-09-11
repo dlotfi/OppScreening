@@ -1,120 +1,194 @@
+import functools
+
 import torch
 import torch.nn as nn
 
 
-def get_norm_layer(norm_type):
-    """Return a normalization layer based on the given type."""
+def get_norm_layer(norm_type="batch"):
+    """
+    Return a normalization layer.
+    For BatchNorm, we use learnable affine parameters and track running statistics.
+    For InstanceNorm, we do not use learnable affine parameters. We do not track running statistics.
+    """
     if norm_type == "batch":
-        return nn.BatchNorm3d
+        norm_layer = functools.partial(nn.BatchNorm3d, affine=True, track_running_stats=True)
     elif norm_type == "instance":
-        return nn.InstanceNorm3d
+        norm_layer = functools.partial(nn.InstanceNorm3d, affine=False, track_running_stats=False)
     else:
-        raise ValueError(f"Unsupported norm_type {norm_type}")
+        raise ValueError(f"'{norm_type}' normalization layer is not supported.")
+    return norm_layer
+
+
+def add_bias(norm_layer):
+    """Check if a bias should be added to a conv layer."""
+    if type(norm_layer) == functools.partial:
+        norm_layer = norm_layer.func
+    return norm_layer == nn.InstanceNorm3d
+
+def init_weights(net, init_type='normal', init_gain=0.02):
+    """
+    Initialize network weights.
+    Parameters:
+        net (network)       -- network to be initialized
+        init_type (str)     -- the name of an initialization method: normal | xavier | kaiming | orthogonal
+        init_gain (float)   -- scaling factor for normal, xavier and orthogonal.
+    """
+    def init_func(m):
+        classname = m.__class__.__name__
+        if hasattr(m, 'weight') and (classname.find('Conv') != -1 or classname.find('Linear') != -1):
+            if init_type == 'normal':
+                nn.init.normal_(m.weight.data, 0.0, init_gain)
+            elif init_type == 'xavier':
+                nn.init.xavier_normal_(m.weight.data, gain=init_gain)
+            elif init_type == 'kaiming':
+                nn.init.kaiming_normal_(m.weight.data, a=0, mode='fan_in')
+            elif init_type == 'orthogonal':
+                nn.init.orthogonal_(m.weight.data, gain=init_gain)
+            else:
+                raise NotImplementedError(f'initialization method [{init_type}] is not implemented')
+            if hasattr(m, 'bias') and m.bias is not None:
+                nn.init.constant_(m.bias.data, 0.0)
+        elif classname.find('BatchNorm3d') != -1:
+            nn.init.normal_(m.weight.data, 1.0, init_gain)
+            nn.init.constant_(m.bias.data, 0.0)
+
+    net.apply(init_func)
+
+
+class LinearAdditiveUpsample(nn.Module):
+    """
+    Trilinear Additive Upsample to avoid checkerboard patterns.
+    From: https://doi.org/10.1007/s11263-019-01170-8
+
+    Args:
+        scale_factor (int): the factor for the upsampling operation
+        n_splits (float): the channel reduction factor
+    """
+
+    def __init__(self, scale_factor=2, n_splits=4):
+        super().__init__()
+        self.scale_factor = scale_factor
+        self.n_splits = n_splits
+
+    def forward(self, x):
+        n_channels = x.shape[1]
+        if self.n_splits <= 0 or n_channels % self.n_splits != 0:
+            raise ValueError("Number of channels must be divisible by n_splits.")
+
+        resized = nn.functional.interpolate(x, scale_factor=self.scale_factor, mode='trilinear', align_corners=False)
+
+        # Channels to split into. Each split will have n_channels // n_splits channels.
+        split_size = n_channels // self.n_splits
+        splits = torch.split(resized, split_size, dim=1)
+
+        # Stack along a new dimension and sum to combine them
+        stacked = torch.stack(splits, dim=1)
+        return torch.sum(stacked, dim=1)
+
+
+class UNetSkipConnectionBlock(nn.Module):
+    """
+    Defines the U-Net submodule with skip connection.
+    This is a recursive module.
+    """
+    def __init__(self, outer_nc, inner_nc, in_channels=None, submodule=None,
+                 outermost=False, innermost=False, norm_layer=nn.BatchNorm3d, use_dropout=False,
+                 upsample_type='deconvolution', n_splits=4):
+        super().__init__()
+        self.outermost = outermost
+        use_bias = add_bias(norm_layer)
+        if in_channels is None:
+            in_channels = outer_nc
+
+        downconv = nn.Conv3d(in_channels, inner_nc, kernel_size=4, stride=2, padding=1, bias=use_bias)
+        downrelu = nn.LeakyReLU(0.2, True)
+        downnorm = norm_layer(inner_nc)
+        uprelu = nn.ReLU(True)
+        upnorm = norm_layer(outer_nc)
+
+        if outermost:
+            up = self._build_upsample_layer(inner_nc * 2, outer_nc, upsample_type, use_bias, n_splits)
+            down = [downconv]
+            model = down + [submodule] + [uprelu] + up + [nn.Tanh()]
+        elif innermost:
+            up = self._build_upsample_layer(inner_nc, outer_nc, upsample_type, use_bias, n_splits)
+            down = [downrelu, downconv]
+            model = down + [uprelu] + up + [upnorm]
+        else:
+            up = self._build_upsample_layer(inner_nc * 2, outer_nc, upsample_type, use_bias, n_splits)
+            down = [downrelu, downconv, downnorm]
+            model_parts = down + [submodule] + [uprelu] + up + [upnorm]
+            if use_dropout:
+                model_parts.append(nn.Dropout(0.5))
+            model = model_parts
+
+        self.model = nn.Sequential(*model)
+
+    def _build_upsample_layer(self, in_c, out_c, upsample_type, use_bias, n_splits):
+        if upsample_type == 'deconvolution':
+            return [nn.ConvTranspose3d(in_c, out_c, kernel_size=4, stride=2, padding=1, bias=use_bias)]
+        elif upsample_type == 'linear_additive':
+            return [
+                LinearAdditiveUpsample(scale_factor=2, n_splits=n_splits),
+                nn.Conv3d(in_c // n_splits, out_c, kernel_size=3, stride=1, padding=1, bias=use_bias)
+            ]
+        else:
+            raise NotImplementedError(f"Upsample type '{upsample_type}' not implemented.")
+
+    def forward(self, x):
+        if self.outermost:
+            return self.model(x)
+        else:
+            # Add skip connection
+            return torch.cat([x, self.model(x)], 1)
 
 
 class UNetGenerator(nn.Module):
     """
-    Simple U-Net based generator for Pix2Pix.
-    Takes multi-label masks as input and generates images.
+    A U-Net based generator for Pix2Pix built with recursive skip connection blocks.
 
     Args:
-        in_channels: Number of input channels (number of segmentation classes)
-        out_channels: Number of output channels (4 for multi-phase CT)
-        ngf: Number of generator filters in the first conv layer
-        norm_layer: Normalization layer
-        use_dropout: Whether to use dropout in decoder
-        n_downsampling: Number of downsampling layers
+        in_channels: Number of input channels.
+        out_channels: Number of output channels.
+        n_downsampling: Number of downsampling layers in the U-Net.
+        ngf: Number of generator filters in the first conv layer.
+        norm_layer: Normalization layer type.
+        use_dropout: Whether to use dropout in the decoder.
+        upsample_type: Type of upsampling operation ('deconvolution' or 'trilinear').
+        n_splits: Number of splits for additive upsampling (if used).
+        init_type: Weight initialization method.
+        init_gain: Scaling factor for weight initialization.
     """
-    def __init__(self, in_channels, out_channels, ngf=64, norm_layer="batch",
-                 use_dropout=False, n_downsampling=3):
+
+    def __init__(self, in_channels, out_channels, n_downsampling=6, ngf=64,
+                 norm_layer="batch", use_dropout=False, upsample_type='deconvolution', n_splits=4,
+                 init_type='normal', init_gain=0.02):
         super().__init__()
+        norm_layer_cls = get_norm_layer(norm_layer)
 
-        norm_layer = get_norm_layer(norm_layer)
+        # Build U-Net recursively
+        unet_block = UNetSkipConnectionBlock(ngf * 8, ngf * 8, submodule=None, norm_layer=norm_layer_cls,
+                                             innermost=True, upsample_type=upsample_type, n_splits=n_splits)
+        for _ in range(n_downsampling - 5):
+            unet_block = UNetSkipConnectionBlock(ngf * 8, ngf * 8, submodule=unet_block, norm_layer=norm_layer_cls,
+                                                 use_dropout=use_dropout, upsample_type=upsample_type,
+                                                 n_splits=n_splits)
 
-        if n_downsampling > 3:
-            n_downsampling = 3  # Limit to avoid too small feature maps
+        unet_block = UNetSkipConnectionBlock(ngf * 4, ngf * 8, submodule=unet_block, norm_layer=norm_layer_cls,
+                                             upsample_type=upsample_type, n_splits=n_splits)
+        unet_block = UNetSkipConnectionBlock(ngf * 2, ngf * 4, submodule=unet_block, norm_layer=norm_layer_cls,
+                                             upsample_type=upsample_type, n_splits=n_splits)
+        unet_block = UNetSkipConnectionBlock(ngf, ngf * 2, submodule=unet_block, norm_layer=norm_layer_cls,
+                                             upsample_type=upsample_type, n_splits=n_splits)
+        self.model = UNetSkipConnectionBlock(out_channels, ngf, in_channels=in_channels, submodule=unet_block,
+                                             outermost=True, norm_layer=norm_layer_cls, upsample_type=upsample_type,
+                                             n_splits=n_splits)
 
-        # Simple fixed architecture for 3 downsampling layers
-        if n_downsampling == 3:
-            # Encoder
-            self.down1 = nn.Sequential(
-                nn.Conv3d(in_channels, ngf, 4, 2, 1, bias=False),
-                nn.LeakyReLU(0.2, inplace=True)
-            )
-            self.down2 = nn.Sequential(
-                nn.Conv3d(ngf, ngf * 2, 4, 2, 1, bias=False),
-                norm_layer(ngf * 2),
-                nn.LeakyReLU(0.2, inplace=True)
-            )
-            self.down3 = nn.Sequential(
-                nn.Conv3d(ngf * 2, ngf * 4, 4, 2, 1, bias=False),
-                norm_layer(ngf * 4),
-                nn.LeakyReLU(0.2, inplace=True)
-            )
+        init_weights(self, init_type, init_gain)
 
-            # Bottleneck
-            self.bottleneck = nn.Sequential(
-                nn.Conv3d(ngf * 4, ngf * 8, 4, 2, 1, bias=False),
-                nn.LeakyReLU(0.2, inplace=True)
-            )
+    def forward(self, input):
+        return self.model(input)
 
-            # Decoder
-            up1_layers = [
-                nn.ConvTranspose3d(ngf * 8, ngf * 4, 4, 2, 1, bias=False),
-                norm_layer(ngf * 4),
-                nn.ReLU(inplace=True)
-            ]
-            if use_dropout:
-                up1_layers.append(nn.Dropout3d(0.5))
-            self.up1 = nn.Sequential(*up1_layers)
-
-            up2_layers = [
-                nn.ConvTranspose3d(ngf * 4 + ngf * 4, ngf * 2, 4, 2, 1, bias=False),  # Skip connection from down3
-                norm_layer(ngf * 2),
-                nn.ReLU(inplace=True)
-            ]
-            if use_dropout:
-                up2_layers.append(nn.Dropout3d(0.5))
-            self.up2 = nn.Sequential(*up2_layers)
-
-            up3_layers = [
-                nn.ConvTranspose3d(ngf * 2 + ngf * 2, ngf, 4, 2, 1, bias=False),  # Skip connection from down2
-                norm_layer(ngf),
-                nn.ReLU(inplace=True)
-            ]
-            if use_dropout:
-                up3_layers.append(nn.Dropout3d(0.5))
-            self.up3 = nn.Sequential(*up3_layers)
-
-            self.final = nn.Sequential(
-                nn.ConvTranspose3d(ngf + ngf, out_channels, 4, 2, 1, bias=False),  # Skip connection from down1
-                nn.Tanh()
-            )
-        else:
-            raise NotImplementedError(f"n_downsampling={n_downsampling} not implemented, use 3")
-
-    def forward(self, x):
-        # Encoder
-        d1 = self.down1(x)  # ngf
-        d2 = self.down2(d1)  # ngf * 2
-        d3 = self.down3(d2)  # ngf * 4
-
-        # Bottleneck
-        bottleneck = self.bottleneck(d3)  # ngf * 8
-
-        # Decoder with skip connections
-        u1 = self.up1(bottleneck)  # ngf * 4
-        u1_cat = torch.cat([u1, d3], dim=1)  # ngf * 4 + ngf * 4 = ngf * 8
-
-        u2 = self.up2(u1_cat)  # ngf * 2
-        u2_cat = torch.cat([u2, d2], dim=1)  # ngf * 2 + ngf * 2 = ngf * 4
-
-        u3 = self.up3(u2_cat)  # ngf
-        u3_cat = torch.cat([u3, d1], dim=1)  # ngf + ngf = ngf * 2
-
-        output = self.final(u3_cat)  # out_channels
-
-        return output
 
 
 class PatchGANDiscriminator(nn.Module):
@@ -132,59 +206,65 @@ class PatchGANDiscriminator(nn.Module):
         ndf: Base feature count
         n_layers: Number of stride-2 downsampling convs (>=1)
         extra_stride1_blocks: Number of stride-1 conv blocks before final output (0 or more)
-        norm_layer: Normalization layer
-        use_spectral_norm: Apply spectral normalization to conv layers
+        norm_layer: Normalization layer. Consider InstanceNorm instead of BatchNorm if batch size is small (≤2).
+        use_spectral_norm: Apply spectral normalization to conv layers for more stable training.
+        init_type: Weight initialization method.
+        init_gain: Scaling factor for weight initialization.
     """
-    def __init__(self, in_channels, ndf=64, n_layers=3, extra_stride1_blocks=1,
-                 norm_layer="batch", use_spectral_norm=False):
+
+    def __init__(self, in_channels, ndf=64, n_layers=3, extra_stride1_blocks=0,
+                 norm_layer="batch", use_spectral_norm=False,
+                 init_type='normal', init_gain=0.02):
         super().__init__()
         if n_layers < 1:
             raise ValueError("n_layers must be >= 1")
         if extra_stride1_blocks < 0:
             raise ValueError("extra_stride1_blocks must be >= 0")
 
-        norm_layer = get_norm_layer(norm_layer)
+        norm_layer_cls = get_norm_layer(norm_layer)
+        use_bias = add_bias(norm_layer_cls)
 
         def sn(module):
             return nn.utils.spectral_norm(module) if use_spectral_norm else module
 
-        layers = []
-
-        # First stride-2 block (no norm)
-        layers += [
-            sn(nn.Conv3d(in_channels, ndf, 4, 2, 1)),
-            nn.LeakyReLU(0.2, inplace=True)
+        kw = 4
+        padw = 1
+        layers = [
+            sn(nn.Conv3d(in_channels, ndf, kernel_size=kw, stride=2, padding=padw)),
+            nn.LeakyReLU(0.2, True)
         ]
 
-        # Additional stride-2 downsamples
         nf_mult = 1
-        for i in range(1, n_layers):
+        for n in range(1, n_layers):
             nf_mult_prev = nf_mult
-            nf_mult = min(2 ** i, 8)
+            nf_mult = min(2 ** n, 8)
             layers += [
-                sn(nn.Conv3d(ndf * nf_mult_prev, ndf * nf_mult, 4, 2, 1, bias=False)),
-                norm_layer(ndf * nf_mult),
-                nn.LeakyReLU(0.2, inplace=True)
+                sn(nn.Conv3d(ndf * nf_mult_prev, ndf * nf_mult, kernel_size=kw, stride=2, padding=padw, bias=use_bias)),
+                norm_layer_cls(ndf * nf_mult),
+                nn.LeakyReLU(0.2, True)
             ]
 
-        # Optional stride-1 blocks to enlarge receptive field
         nf_mult_prev = nf_mult
         nf_mult = min(2 ** n_layers, 8)
         for _ in range(extra_stride1_blocks):
             layers += [
-                sn(nn.Conv3d(ndf * nf_mult_prev, ndf * nf_mult, 4, 1, 1, bias=False)),
-                norm_layer(ndf * nf_mult),
-                nn.LeakyReLU(0.2, inplace=True)
+                sn(nn.Conv3d(ndf * nf_mult_prev, ndf * nf_mult, kernel_size=kw, stride=1, padding=padw, bias=use_bias)),
+                norm_layer_cls(ndf * nf_mult),
+                nn.LeakyReLU(0.2, True)
             ]
-            nf_mult_prev = nf_mult  # channel count stable after cap
+            nf_mult_prev = nf_mult
 
-        # Output layer (patch authenticity map)
-        layers.append(sn(nn.Conv3d(ndf * nf_mult_prev, 1, 4, 1, 1)))
+        layers += [sn(nn.Conv3d(ndf * nf_mult_prev, 1, kernel_size=kw, stride=1, padding=padw))]
 
         self.model = nn.Sequential(*layers)
         self.receptive_field = self._compute_receptive_field()
+        print(f"PatchGAN Discriminator Receptive Field: "
+              f"{self.receptive_field}x{self.receptive_field}x{self.receptive_field}")
+
+        init_weights(self, init_type, init_gain)
 
     def _compute_receptive_field(self):
+        """Computes the receptive field size of the discriminator."""
         r = 1
         j = 1
         for m in self.model:

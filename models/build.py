@@ -47,7 +47,7 @@ def build_model(model_cfg, deterministic_algorithms):
             num_res_units=model_cfg.num_res_units,
             norm=Norm.BATCH
         )
-        # todo: add deterministic algorithms support for UNet
+        # todo: check deterministic algorithms support for UNet
         return unet
     elif model_name == 'suprem_universal_unet':
         unet = Universal_model(
@@ -70,7 +70,7 @@ def build_model(model_cfg, deterministic_algorithms):
             feature_size=model_cfg.feature_size,
             use_checkpoint=model_cfg.use_checkpoint
         )
-        # todo: add deterministic algorithms support for SwinUNETR
+        # todo: check deterministic algorithms support for SwinUNETR
         return swin_unetr
     elif model_name == 'unet_generator':
         generator = UNetGenerator(
@@ -79,8 +79,10 @@ def build_model(model_cfg, deterministic_algorithms):
             ngf=model_cfg.ngf or 64,
             norm_layer=model_cfg.norm_layer or 'batch',
             use_dropout=model_cfg.use_dropout or False,
-            n_downsampling=model_cfg.n_downsampling or 3
+            n_downsampling=model_cfg.n_downsampling or 6,
+            upsample_type=model_cfg.upsample_type or 'deconvolution'
         )
+        # todo: check deterministic algorithms support for UNetGenerator
         return generator
     elif model_name == 'patchgan_discriminator':
         discriminator = PatchGANDiscriminator(
@@ -89,8 +91,9 @@ def build_model(model_cfg, deterministic_algorithms):
             n_layers=model_cfg.n_layers or 3,
             extra_stride1_blocks=model_cfg.extra_stride1_blocks or 0,
             norm_layer=model_cfg.norm_layer or 'batch',
-            use_spectral_norm=model_cfg.use_spectral_norm or False
+            use_spectral_norm=model_cfg.use_spectral_norm or False,
         )
+        # todo: check deterministic algorithms support for PatchGANDiscriminator
         return discriminator
     else:
         raise ValueError(f"Model {model_name} not supported")
