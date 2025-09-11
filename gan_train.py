@@ -115,21 +115,21 @@ class GANTrainer(DefaultTrainer):
             with torch.no_grad():
                 fake_cts = self.generator(masks)
 
-            # Real data loss
+            # Create the combined inputs for real and fake data
             real_combined = torch.cat([masks, real_cts], dim=1)
-            pred_real = self.discriminator(real_combined)
-            loss_real = self.discriminator_criterion(
-                prediction=pred_real,
-                target_is_real=True
-            )
-
-            # Fake data loss
             fake_combined = torch.cat([masks, fake_cts.detach()], dim=1)
-            pred_fake = self.discriminator(fake_combined)
-            loss_fake = self.discriminator_criterion(
-                prediction=pred_fake,
-                target_is_real=False
-            )
+
+            # Combine them into a single batch for one forward pass
+            # This doubles the batch size seen by the discriminator
+            combined_inputs = torch.cat([real_combined, fake_combined], dim=0)
+            combined_preds = self.discriminator(combined_inputs)
+
+            # Split the predictions back into real and fake parts
+            pred_real, pred_fake = torch.chunk(combined_preds, 2, dim=0)
+
+            # Real & fake data loss
+            loss_real = self.discriminator_criterion(prediction=pred_real, target_is_real=True)
+            loss_fake = self.discriminator_criterion(prediction=pred_fake, target_is_real=False)
 
             # Total discriminator loss
             d_loss = (loss_real + loss_fake) * 0.5
