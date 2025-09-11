@@ -170,6 +170,18 @@ def to_tensor(data, dtype=None, device=None):
     return torch.tensor(data, dtype=dtype, device=device)
 
 
+def ensure_sequence(data):
+    """
+    Ensure the input data is a sequence (list or tuple).
+    If it's not, wrap it in a list.
+    """
+    if isinstance(data, (list, tuple)):
+        return data
+    if data is None:
+        return []
+    return [data]
+
+
 def name_with_key_formatter(metadict: dict, *args):
     subject = get_filename_from_meta(metadict)
     key_name = metadict["key"]

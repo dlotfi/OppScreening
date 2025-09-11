@@ -1,11 +1,16 @@
 import time
+from typing import Sequence
 
 import torch
+from torch.nn import Module
+from torch.optim import Optimizer
+from torch.optim.lr_scheduler import LRScheduler
 
 from data import get_train_loader, get_eval_loader
 from losses import build_loss
 from models import build_model, create_ddp_model
-from utils import get_torch_device, setup_logger, set_deterministic, average_stats, TensorboardWriter, NameValuePair
+from utils import get_torch_device, setup_logger, set_deterministic, average_stats, TensorboardWriter, NameValuePair, \
+    ensure_sequence
 from .checkpoint import CheckpointSaver
 from .evaluator import DefaultEvaluator
 from .optimizers import build_optimizer
@@ -48,8 +53,6 @@ class DefaultTrainer:
         if not hasattr(self, "evaluator"):
             self.evaluator = self.build_evaluator(
                 self.cfg, self.debug, self.logger, self.seed,  self.device, self.model)
-        if not hasattr(self, "image_key"):
-            self.image_key = 'image'
         if not hasattr(self, "label_key"):
             self.label_key = 'label'
         self.start_epoch = 1
@@ -98,7 +101,14 @@ class DefaultTrainer:
         return DefaultEvaluator(cfg, debug, output_results=False, logger=logger, seed=seed,
                                 device=device, eval_loader=eval_loader, model=model)
 
-    def resume_or_load(self, ckpt_path=None, resume=False):
+    def resume_or_load(
+            self,
+            ckpt_path: str | Sequence[str] = None,
+            model: Module | Sequence[Module] = None,
+            optimizer: Optimizer | Sequence[Optimizer] = None,
+            lr_scheduler: LRScheduler | Sequence[LRScheduler] = None,
+            resume=False
+    ):
         """
         If `resume==True` and  `ckpt_path` provides a checkpoint path, resume from the file. Resuming means
         loading all available states (e.g. optimizer and scheduler) and update epoch counter
@@ -109,25 +119,43 @@ class DefaultTrainer:
 
         Args:
             resume (bool): whether to do resume or not.
-            ckpt_path (str): path to the checkpoint file to resume or just load the weights from.
+            ckpt_path (str or sequence of str): path to the checkpoint file to resume or just load the weights from.
+            model (Module or sequence of Module): model(s) to load the weights into. Default to self.model.
+            optimizer (Optimizer or sequence of Optimizer): optimizer(s) to load the state into. Default to self.optimizer.
+            lr_scheduler (LRScheduler or sequence of LRScheduler): lr_scheduler(s) to load the state into. Default to self.lr_scheduler.
         """
-        if resume and ckpt_path:
-            extra_info = self.checkpoint_saver.load(ckpt_path, self.model, self.optimizer)
-            self.start_epoch = extra_info.get("epoch", 0) + 1
-            self.logger.info(f"Resume training from epoch {self.start_epoch}...")
-            if "best_metric" in extra_info and "best_epoch" in extra_info:
-                self.best_metric = extra_info["best_metric"]
-                self.best_epoch = extra_info["best_epoch"]
-                self.logger.info(
-                    f"Best {self.best_metric.name} {self.best_metric.value:.4f} @ epoch '{self.best_epoch}'.")
-        elif ckpt_path or self.cfg.model.weights_path:
-            self.checkpoint_saver.load(
-                ckpt_path or self.cfg.model.weights_path, self.model, just_model_state=True)
+        weights_path = self.cfg.model.weights_path
+        if ckpt_path:
+            ckpt_paths = ensure_sequence(ckpt_path)
+            weights_paths = [None] * len(ckpt_paths)
+        elif weights_path:
+            weights_paths = ensure_sequence(weights_path)
+            ckpt_paths = [None] * len(weights_paths)
+        else:
+            return  # Nothing to load
+        models = ensure_sequence(model) or [self.model]
+        optimizers = ensure_sequence(optimizer) or [self.optimizer]
+        lr_schedulers = ensure_sequence(lr_scheduler) or [self.lr_scheduler]
+
+        for model, optimizer, lr_scheduler, ckpt_path, weights_path in \
+            zip(models, optimizers, lr_schedulers, ckpt_paths, weights_paths):
+            if resume and ckpt_path:
+                extra_info = self.checkpoint_saver.load(ckpt_path, model, optimizer, lr_scheduler)
+                self.start_epoch = extra_info.get("epoch", 0) + 1
+                self.logger.info(f"Resume training from epoch {self.start_epoch}...")
+                if "best_metric" in extra_info and "best_epoch" in extra_info:
+                    self.best_metric = extra_info["best_metric"]
+                    self.best_epoch = extra_info["best_epoch"]
+                    self.logger.info(
+                        f"Best {self.best_metric.name} {self.best_metric.value:.4f} @ epoch '{self.best_epoch}'.")
+            elif ckpt_path or weights_path:
+                self.checkpoint_saver.load(
+                    ckpt_path or weights_path, model, just_model_state=True)
 
     def get_train_batch_stats(self, batch_data):
         lr = self.optimizer.param_groups[0]['lr']
         return {
-            "learning_rate": lr,
+            "lr": lr,
         }
 
     @classmethod
@@ -137,14 +165,14 @@ class DefaultTrainer:
             f"Data-Time: {stats['data_time']:.3f} " + \
             f"Batch-Time: {stats['batch_time']:.3f} " + \
             f"Loss: {stats['loss']:.5f} " + \
-            f"Learning-Rate: {stats['learning_rate']:.6f}"
+            f"LR: {stats['lr']:.6f}"
 
     @classmethod
     def get_stats_to_write(cls, stats_list):
         stats = average_stats(stats_list)
         return [
             ("loss", stats['loss']),
-            ("learning_rate", stats['learning_rate'])
+            ("lr", stats['lr'])
         ]
 
     def train_batch(self, batch_data):
@@ -152,7 +180,7 @@ class DefaultTrainer:
 
         start = time.time()
         self.optimizer.zero_grad()
-        images = batch_data[self.image_key].to(self.device)
+        images = batch_data['image'].to(self.device)
         labels = batch_data[self.label_key].to(self.device)
         with torch.amp.autocast(self.device.type):
             prediction = self.model(images)
@@ -166,8 +194,13 @@ class DefaultTrainer:
 
     def save_checkpoint(self, epoch, metrics_data, postfix):
         self.checkpoint_saver.save(
-            self.model, self.optimizer, epoch, metrics_data, postfix, self.best_metric, self.best_epoch
+            self.model, self.optimizer, self.lr_scheduler,
+            epoch, metrics_data, postfix,
+            self.best_metric, self.best_epoch
         )
+
+    def step_scheduler(self, epoch):
+        self.lr_scheduler.step()
 
     def train(self):
         self.logger.info(f"Start Training ...")
@@ -179,7 +212,7 @@ class DefaultTrainer:
             start_time_epoch = time.time()
             start_data = time.time()
             for step, batch_data in enumerate(self.train_loader, start=1):
-                num_samples = batch_data[self.image_key].size(0)
+                num_samples = batch_data['image'].size(0)
                 data_time = time.time() - start_data
                 loss, train_batch_stats = self.train_batch(batch_data)
                 stats_list.append(({
@@ -200,7 +233,7 @@ class DefaultTrainer:
                         self.writer.add_scalar(f"train/{k}", v, current_step)
                     stats_list = []
                 start_data = time.time()
-            self.lr_scheduler.step()
+            self.step_scheduler(epoch)
             # -------------- validating model ---------------
             metrics_data, val_total_time = self.evaluator.evaluate()
             # --------- logging validation result ----------

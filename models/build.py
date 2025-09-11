@@ -3,6 +3,7 @@ from monai.networks.nets import DenseNet121, resnet50, UNet, SwinUNETR
 from monai.networks.nets.densenet import _Transition
 
 from .Universal_model import Universal_model
+from .pix2pix import UNetGenerator, PatchGANDiscriminator
 from .pool3d import DeterministicPool3d
 
 
@@ -71,5 +72,25 @@ def build_model(model_cfg, deterministic_algorithms):
         )
         # todo: add deterministic algorithms support for SwinUNETR
         return swin_unetr
+    elif model_name == 'unet_generator':
+        generator = UNetGenerator(
+            in_channels=in_channels,
+            out_channels=model_cfg.out_channels,
+            ngf=model_cfg.ngf or 64,
+            norm_layer=model_cfg.norm_layer or 'batch',
+            use_dropout=model_cfg.use_dropout or False,
+            n_downsampling=model_cfg.n_downsampling or 3
+        )
+        return generator
+    elif model_name == 'patchgan_discriminator':
+        discriminator = PatchGANDiscriminator(
+            in_channels=in_channels,
+            ndf=model_cfg.ndf or 64,
+            n_layers=model_cfg.n_layers or 3,
+            extra_stride1_blocks=model_cfg.extra_stride1_blocks or 0,
+            norm_layer=model_cfg.norm_layer or 'batch',
+            use_spectral_norm=model_cfg.use_spectral_norm or False
+        )
+        return discriminator
     else:
         raise ValueError(f"Model {model_name} not supported")

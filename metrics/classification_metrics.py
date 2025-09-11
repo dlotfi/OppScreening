@@ -33,16 +33,17 @@ class ConfMatMetric(CumulativeMetricUnreducedWrapper):
 
 
     def get_name_value(self, metric_data, average: Average | str = Average.MICRO,
-                       category_index: int = -1, metric_index: int = 0, **kwargs) -> NameValuePair:
-        if metric_index < 0 or metric_index >= len(self.metric.metric_name):
-            raise ValueError(f"metric_index should be in [0, {len(self.metric.metric_name)-1}].")
-        main_metric = metric_data[metric_index]
-        main_metric_name = self.metric.metric_name[metric_index]
+                       category_index: int = -1, metric_name: str = None, **kwargs) -> NameValuePair:
+        if metric_name is None:
+            metric_name = self.metric.metric_name[0]
+        elif metric_name not in self.metric.metric_name:
+            raise ValueError(f"metric_name must be one of {list(self.metric.metric_name)}.")
+        main_metric = metric_data[metric_name]
         if average in [Average.MICRO, Average.MACRO]:
-            name = f"{self.name}_{main_metric_name.capitalize()}_{average.capitalize()}_Avg"
+            name = f"{self.name}_{metric_name.capitalize()}_{average.capitalize()}_Avg"
             value = main_metric[average]
         elif average == Average.NONE and 0 <= category_index < len(self.category_names):
-            name = f"{self.name}_{main_metric_name.capitalize()}_{self.category_names[category_index]}"
+            name = f"{self.name}_{metric_name.capitalize()}_{self.category_names[category_index]}"
             value = main_metric[Average.NONE][category_index]
         else:
             raise ValueError(f"Average should be Average.MICRO, Average.MACRO, "
@@ -57,24 +58,25 @@ class ConfMatMetric(CumulativeMetricUnreducedWrapper):
         per_category = self.metric.aggregate(reduction=MetricReduction.SUM_BATCH)
         # Averages over computed metrics of all categories, ignoring NaNs.
         macro = [cat_metric.nanmean() for cat_metric in per_category]
-        num_metrics = len(self.metric.metric_name)
-        return [{
-            Average.MICRO: micro[i].item(),
-            Average.MACRO: macro[i].item(),
-            Average.NONE: per_category[i].tolist()
-        } for i in range(num_metrics)]
+        return {
+            metric_name: {
+                Average.MICRO: micro[i].item(),
+                Average.MACRO: macro[i].item(),
+                Average.NONE: per_category[i].tolist()
+            } for i, metric_name in enumerate(self.metric.metric_name)
+        }
 
     def format_for_log(self, metric_data, postfix=""):
         metrics_str = []
-        for i, metric_name in enumerate(self.metric.metric_name):
+        for metric_name in self.metric.metric_name:
             metrics_str.append(super().format_for_log(
-                metric_data[i], f"{postfix}_{metric_name.capitalize()}"))
+                metric_data[metric_name], f"{postfix}_{metric_name.capitalize()}"))
         fmt_str = "\n".join(metrics_str)
         return fmt_str
 
     def get_values_to_write(self, metric_data, postfix=""):
         scalars = []
-        for i, metric_name in enumerate(self.metric.metric_name):
+        for metric_name in self.metric.metric_name:
             scalars.extend(super().get_values_to_write(
-                metric_data[i], f"{postfix}_{metric_name.capitalize()}"))
+                metric_data[metric_name], f"{postfix}_{metric_name.capitalize()}"))
         return scalars

@@ -3,17 +3,21 @@ from typing import List, Dict, Tuple
 import torch
 from monai.losses import FocalLoss, DiceCELoss
 from torch import nn
+from torch.nn.modules.loss import _Loss
 
 from utils import to_tensor
 from .deterministic_losses import DeterministicCrossEntropyLoss, DeterministicDiceCELoss
+from .gan_losses import GANLoss, GradientPenaltyLoss
 from .kd_losses import KDLoss, ProtoLoss
 
 
-def build_loss(loss_cfg, deterministic_algorithms) -> nn.Module:
-    loss_name = loss_cfg.name.lower()
-    if isinstance(loss_cfg, list):
+def build_loss(loss_cfg, deterministic_algorithms) -> _Loss:
+    if isinstance(loss_cfg, (list, tuple)):
         loss = MultiLoss(loss_cfg, deterministic_algorithms)
-    elif loss_name == 'crossentropy':
+        return loss
+
+    loss_name = loss_cfg.name.lower()
+    if loss_name == 'crossentropy':
         if loss_cfg.bce:
             # BCEWithLogitsLoss supports deterministic
             loss = nn.BCEWithLogitsLoss(pos_weight=to_tensor(loss_cfg.weight))
@@ -50,18 +54,57 @@ def build_loss(loss_cfg, deterministic_algorithms) -> nn.Module:
             weight=to_tensor(loss_cfg.weight),
             multi_label=bool(loss_cfg.bce)
         )
+    elif loss_name == 'l1':
+        loss = nn.L1Loss()
+    elif loss_name == 'gan':
+        loss = GANLoss(
+            gan_mode=loss_cfg.mode or 'lsgan',
+            target_real_label=loss_cfg.target_real_label or 1.0,
+            target_fake_label=loss_cfg.target_fake_label or 0.0
+        )
+    elif loss_name == 'gradient_penalty':
+        loss = GradientPenaltyLoss()
     else:
         raise ValueError(f"Loss {loss_cfg.name} not supported")
+    if loss_cfg.params is not None:
+        loss = ParameterMappedLoss(loss, loss_cfg.params.to_dict())
     return loss
 
 
-class MultiLoss(nn.Module):
+class ParameterMappedLoss(_Loss):
+    """
+    Wraps a loss function to map input keyword arguments to the expected parameters of the loss.
+
+    Example:
+        If the underlying loss expects `input` and `target`, but your training loop provides
+        `predictions` and `labels`, you can use this wrapper to map them accordingly.
+
+    Args:
+        loss: The loss function to wrap.
+        params: A dictionary mapping expected parameter names to actual argument names.
+                For example, {'input': 'predictions', 'target': None}.
+    """
+    def __init__(self, loss: _Loss, params: Dict[str, str]):
+        super().__init__()
+        self.loss = loss
+        self.params = params
+
+    def forward(self, **kwargs) -> torch.Tensor:
+        mapped_kwargs = {}
+        for param, arg in self.params.items():
+            arg = arg or param  # No renaming if arg is None or empty
+            if arg in kwargs:
+                mapped_kwargs[param] = kwargs[arg]
+        return self.loss(**mapped_kwargs)
+
+
+class MultiLoss(_Loss):
     def __init__(self, loss_cfgs: List, deterministic_algorithms: bool = False):
         super().__init__()
         for cfg in loss_cfgs:
             assert cfg.alpha is not None, f"alpha must be specified for loss `{cfg.name}`"
         self.names = [cfg.name for cfg in loss_cfgs]
-        self.criteria = nn.ModuleList([
+        self.losses = nn.ModuleList([
             build_loss(cfg, deterministic_algorithms) for cfg in loss_cfgs
         ])
         alphas = torch.tensor([float(cfg.alpha) for cfg in loss_cfgs], dtype=torch.float32)
@@ -70,8 +113,8 @@ class MultiLoss(nn.Module):
     def forward(self, **kwargs):
         losses = []
         total_loss = None
-        for name, alpha, criterion in zip(self.names, self.alphas, self.criteria):
-            loss_val = criterion(**kwargs)
+        for name, alpha, loss in zip(self.names, self.alphas, self.losses):
+            loss_val = loss(**kwargs)
             weighted = loss_val * alpha
             total_loss = weighted if total_loss is None else (total_loss + weighted)
             losses.append((name, loss_val))

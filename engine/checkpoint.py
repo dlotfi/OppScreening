@@ -13,7 +13,7 @@ class CheckpointSaver:
         self.checkpoint_dir = os.path.join(self.cfg.run_dir, "checkpoints")
         self.logger = logger
 
-    def save(self, model, optimizer, epoch: int, metrics_data, postfix: str,
+    def save(self, model, optimizer, lr_scheduler, epoch: int, metrics_data, postfix: str,
              best_metric: NameValuePair = None, best_epoch: int = None):
         if self.distributed_rank != 0:
             return
@@ -24,6 +24,7 @@ class CheckpointSaver:
             'state_dict': model.module.state_dict() if hasattr(model, 'module') else model.state_dict(),
             'epoch': epoch,
             'optimizer': optimizer.state_dict(),
+            'lr_scheduler': lr_scheduler.state_dict() if lr_scheduler is not None else None,
             'metrics': metrics_data
         }
         if best_metric is not None:
@@ -63,7 +64,7 @@ class CheckpointSaver:
                              (f" Missing keys: {missing_keys}" if missing_keys else ""))
             model.load_state_dict(state_dict, strict=False)
 
-    def load(self, checkpoint_path, model, optimizer=None, just_model_state=False):
+    def load(self, checkpoint_path, model, optimizer=None, lr_scheduler=None, just_model_state=False):
         if not os.path.isfile(checkpoint_path):
             raise FileNotFoundError(f"Checkpoint file not found: {checkpoint_path}")
         checkpoint = torch.load(checkpoint_path, map_location=torch.device('cpu'), weights_only=False)
@@ -73,7 +74,17 @@ class CheckpointSaver:
             return
         optimizer_state = checkpoint.pop('optimizer')
         if optimizer is not None:
-            optimizer.load_state_dict(optimizer_state)
+            if optimizer_state is None:
+                self.logger.warn("No optimizer state found in checkpoint.")
+            else:
+                optimizer.load_state_dict(optimizer_state)
+        lr_scheduler_state = checkpoint.pop('lr_scheduler', None)
+        if lr_scheduler is not None:
+            if lr_scheduler_state is None:
+                self.logger.warn("No lr_scheduler state found in checkpoint.")
+                lr_scheduler.last_epoch = checkpoint.get("epoch", 0) - 1
+            else:
+                lr_scheduler.load_state_dict(lr_scheduler_state)
         self.logger.info(f"Checkpoint was loaded from '{checkpoint_path}'")
         if 'best_metric' in checkpoint:
             # {METRIC_NAME: METRIC_VALUE} -> NameValuePair(METRIC_NAME, METRIC_VALUE)

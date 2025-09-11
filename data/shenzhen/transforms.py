@@ -1,4 +1,4 @@
-from typing import Union, Sequence
+from typing import Sequence
 
 import torch
 import monai.transforms as mt
@@ -137,7 +137,7 @@ class LogImageShaped(mt.DataStatsd):
         name: str,
         keys: KeysCollection = 'image',
         include_filename: bool = False,
-        prefix: Union[Sequence[str], str] = "Data",
+        prefix: str | Sequence[str] = "Data",
         enabled: bool = True,
     ):
         self.enabled = enabled

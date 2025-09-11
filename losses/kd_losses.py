@@ -1,9 +1,9 @@
 import torch
 import torch.nn.functional as F
-from torch import nn
+from torch.nn.modules.loss import _Loss
 
 
-class KDLoss(nn.Module):
+class KDLoss(_Loss):
     """
     Knowledge Distillation Loss.
     - Multi-class (single-label): KLDiv between student log-probs and teacher probs at temperature T, with T^2 factor.
@@ -20,7 +20,7 @@ class KDLoss(nn.Module):
         self.register_buffer("class_weight", weight.clone() if weight is not None else None)
         self.multi_label = multi_label
 
-    def forward(self, student_output: torch.Tensor, teacher_output: torch.Tensor, **kwargs) -> torch.Tensor:
+    def forward(self, student_output: torch.Tensor, teacher_output: torch.Tensor) -> torch.Tensor:
         """
         Args:
             student_output: a tensor of shape (B, C, D, H, W)
@@ -60,7 +60,7 @@ class KDLoss(nn.Module):
         loss = loss * (T * T)
         return loss
 
-class ProtoLoss(nn.Module):
+class ProtoLoss(_Loss):
     """
     Prototype Similarity Loss.
 
@@ -77,7 +77,7 @@ class ProtoLoss(nn.Module):
         self.register_buffer("class_weight", weight.clone() if weight is not None else None)
         self.multi_label = multi_label
 
-    def forward(self, student_feature, teacher_feature, labels, **kwargs):
+    def forward(self, student_feature: torch.Tensor, teacher_feature: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
         """
         Args:
             student_feature: a tensor of shape (B, N, D, H, W)

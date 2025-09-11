@@ -1,0 +1,78 @@
+{
+    "seed": 42,
+    "deterministic_algorithms": false,
+    "run_dir": null,
+    "task": "GAN",
+    "dataset": {
+        "name": "Shenzhen_Hospital_MultiLabel",
+        "data_dir": "datasets/Shenzhen_Hospital",
+        "metadata_path": "datasets/Shenzhen_Hospital/metadata4.csv",
+        "categories": ["Normal", "PDAC", "Cystadenoma", "PNET", "SPT", "IPMN"],
+        "roi_names": ["spleen", "kidney_right", "kidney_left", "gall_bladder", "esophagus", "liver", "stomach", "aorta", "postcava", "portal_vein_and_splenic_vein", "pancreas", "adrenal_gland_right", "adrenal_gland_left", "duodenum", "hepatic_vessel", "lung_right", "lung_left", "colon", "intestine", "rectum", "bladder", "prostate", "femur_left", "femur_right", "celiac_truck", "kidney_tumor", "liver_tumor", "pancreas_tumor", "hepatic_vessel_tumor", "lung_tumor", "colon_tumor", "kidney_cyst"]
+    },
+    "model": {
+        "name": "unet_generator",
+        "in_channels": 32,
+        "out_channels": 1,
+        "ngf": 64,
+        "use_dropout": false
+    },
+    "discriminator": {
+        "name": "patchgan_discriminator",
+        "in_channels": 33,
+        "ndf": 64,
+        "n_layers": 3
+    },
+    "preprocess": {
+        "spacing": [1.25, 1.25, 1.25],
+        "orientation": "RAS",
+        "intensity_range": [-175, 250],
+        "zscore_normalize": false,
+        "crop_roi_name": "pancreas",
+        "crop_roi_margin": 50
+    },
+    "train": {
+        "loss": [
+            {
+                "name": "gan",
+                "mode": "lsgan",
+                "alpha": 1.0,
+                "params": {"prediction": null, "target_is_real": null}
+            },
+            {
+                "name": "l1",
+                "alpha": 100.0,
+                "params": {"input": "fake_image", "target": "real_image"}
+            }
+        ],
+        "discriminator_loss": {
+            "name": "gan",
+            "mode": "lsgan"
+        },
+        "optimizer": {
+            "name": "Adam",
+            "lr": 2e-4,
+            "weight_decay": 0,
+            "betas": [0.5, 0.999]
+        },
+        "scheduler": {
+            "name": "PolyLR"
+        },
+        "max_epochs": 100,
+        "batch_size": 8,
+        "num_workers": 8,
+        "cache_rate": 1.0,
+        "patch_size": [64, 64, 64],
+        "patch_per_sample": 4,
+        "patch_fg_num": 2,
+        "patch_fg_class_index": 27
+    },
+    "eval": {
+        "split": "TEST",
+        "num_workers": 8,
+        "cache_rate": 1.0,
+        "sw_patch_size": [64, 64, 64],
+        "sw_batch_size": 16,
+        "sw_overlap": 0.25
+    }
+}

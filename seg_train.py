@@ -8,7 +8,7 @@ from utils import load_config
 
 class SegTrainer(ClsTrainer):
     def __init__(self, cfg, debug, **kwargs):
-        super().__init__(cfg, debug, label_key="mask", **kwargs)
+        super().__init__(cfg, debug, label_key='mask', **kwargs)
         assert cfg.task == "Segmentation", f"Task should be 'Segmentation', got '{cfg.task}'"
 
     @classmethod

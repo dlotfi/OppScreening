@@ -44,12 +44,14 @@
                 "name": "KD",
                 "alpha": 10,
                 "temperature": 10.0,
-                "weight": [1, 10]
+                "weight": [1, 10],
+                "params": {"student_output": null, "teacher_output": null}
             },
             {
                 "name": "Proto",
                 "alpha": 1,
-                "weight": [1, 10]
+                "weight": [1, 10],
+                "params": {"student_feature": null, "teacher_feature": null, "labels": null}
             }
         ],
         "optimizer": {
