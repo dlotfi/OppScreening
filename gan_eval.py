@@ -13,6 +13,13 @@ class GANEvaluator(DefaultEvaluator):
     def __init__(self, cfg, debug: bool, output_results: bool, **kwargs):
         super().__init__(cfg, debug, output_results, **kwargs)
         assert cfg.task == "GAN", f"Task should be 'GAN', got '{cfg.task}'"
+        self.category_names = self.eval_loader.category_names
+        self.num_classes = self.cfg.model.in_channels  # Number of input channels (e.g., segmentation masks)
+        # Expand single-logit binary model to 2 classes internally
+        if self.num_classes == 1:
+            self.num_classes = 2
+        assert self.num_classes == len(self.category_names["SEG"]), \
+            f"Number of classes ({self.num_classes}) does not match number of segmentation category names ({len(self.category_names['SEG'])})"
 
     @classmethod
     def build_eval_loader(cls, cfg, logger, debug):
@@ -24,20 +31,18 @@ class GANEvaluator(DefaultEvaluator):
             ImageQualityMetric(name="ImageQuality")
         ]
 
-    def _save_batch_results(self, batch_data, generated_images,
-                            save_extra_keys=('image', 'mask')):
-        """Save generated images and compute metrics"""
-        if not self.output_results:
-            return
-
+    def _save_batch_results(self, batch_data, generated_images):
         output_dir = os.path.join(self.cfg.run_dir, "results")
         os.makedirs(output_dir, exist_ok=True)
-
-        save_extra_keys = [key for key in save_extra_keys or [] if key in batch_data]
         batch_size = len(batch_data['image'])
 
+        # Detect if mask is single-channel (multi-class) or multi-channel (multi-label)
+        is_single_channel_mask = batch_data['mask'][0].shape[0] == 1
+
         # Prepare keys for saving
-        saver_keys = ['generated_image'] + save_extra_keys
+        saver_keys = ["image", 'generated_image']
+        saver_keys.extend(
+            ["mask"] if is_single_channel_mask else [f"mask_{c}" for c in range(self.num_classes)])
 
         saver = SaveImaged(
             keys=saver_keys,
@@ -53,18 +58,26 @@ class GANEvaluator(DefaultEvaluator):
 
         for i in range(batch_size):
             meta_dict_img = dict(batch_data['image'][i].meta)
-            # Convert to regular Tensors (no embedded meta)
+            # Convert to regular Tensors (no embedded meta), otherwise saver will ignore provided metadata.
             generated_image_i = torch.Tensor(generated_images[i])
+            image_i = torch.Tensor(batch_data["image"][i])
+            mask_i = torch.Tensor(batch_data['mask'][i])  # (C_or_1, ...)
 
             sample_dict = {
                 'generated_image': generated_image_i,
-                'generated_image_meta_dict': {**meta_dict_img, "key": "generated_image"}
+                'generated_image_meta_dict': {**meta_dict_img, "key": "generated_image"},
+                'image': image_i,
+                'image_meta_dict': {**meta_dict_img, "key": "image"},
             }
-
-            # Add extra keys
-            for key in save_extra_keys:
-                sample_dict[key] = torch.Tensor(batch_data[key][i])
-                sample_dict[f"{key}_meta_dict"] = {**meta_dict_img, "key": key}
+            if is_single_channel_mask:
+                sample_dict["mask"] = mask_i
+                sample_dict["mask_meta_dict"] = {**meta_dict_img, "key": "mask"}
+            else:
+                for c in range(self.num_classes):
+                    cat_name = self.category_names["SEG"][c]
+                    mask_c = mask_i[c:c + 1].to(torch.uint8)
+                    sample_dict[f"mask_{c}"] = mask_c
+                    sample_dict[f"mask_{c}_meta_dict"] = {**meta_dict_img, "key": f"mask_{cat_name}"}
 
             saver(sample_dict)
 

@@ -13,7 +13,6 @@ class SegMultiLabelEvaluator(SegEvaluator):
         assert cfg.eval.binary_category, \
             "binary_category must be True for SegMultiLabelEvaluator."
         self.post_pred_transform = AsDiscrete(threshold=self.cfg.eval.threshold)
-        self.skip_saving_channels = []  # Save all channels
 
     def get_main_metric_name_value(self, metrics_data) -> NameValuePair:
         main_metric = self.metrics[0]  # DiceScoreMetric

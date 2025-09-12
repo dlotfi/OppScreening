@@ -10,7 +10,7 @@ from data import get_eval_loader
 from engine import DefaultEvaluator, parse_args_and_launch
 from metrics import DiceScoreMetric, ConfMatMetric, AUROCMetric
 from prob_aggregator import ProbabilityAggregator
-from utils import name_with_key_formatter, get_filename_from_meta, load_config
+from utils import name_with_key_formatter, get_filename_from_meta, load_config, ensure_sequence
 import pandas as pd
 
 
@@ -27,7 +27,7 @@ class SegEvaluator(DefaultEvaluator):
         assert self.num_classes == len(self.category_names["SEG"]), \
             f"Number of classes ({self.num_classes}) does not match number of segmentation category names ({len(self.category_names['SEG'])})"
         self.post_pred_transform = AsDiscrete(argmax=True, to_onehot=self.num_classes)
-        self.skip_saving_channels = [0]  # Skip background by default
+        self.skip_saving_classes = ensure_sequence(self.cfg.eval.skip_saving_classes)
 
     def _logits_to_seg_probs(self, volume_logits):
         if self.cfg.model.num_classes == 1:
@@ -54,20 +54,25 @@ class SegEvaluator(DefaultEvaluator):
             AUROCMetric(name="AUROC", category_names=category_names["CLS"]),
         ]
 
-    def _save_batch_results(self, batch_data, volume_probs_seg, volume_preds_seg, volume_probs_cls,
-                            save_extra_keys=('image', 'mask')):
+    def _save_batch_results(self, batch_data, volume_probs_seg, volume_preds_seg, volume_probs_cls):
         output_dir = os.path.join(self.cfg.run_dir, "results")
         os.makedirs(output_dir, exist_ok=True)
         csv_path = os.path.join(output_dir, 'volume_preds.csv')
-        save_extra_keys = [key for key in save_extra_keys or [] if key in batch_data]
         batch_size = len(batch_data['image'])
 
-        saver_keys = []
+        # Detect if mask is single-channel (multi-class) or multi-channel (multi-label)
+        is_single_channel_mask = batch_data['mask'][0].shape[0] == 1
+
+        # Prepare keys for saving
+        saver_keys = ["image"]
+        if is_single_channel_mask:
+            saver_keys.append("mask")
         for c in range(self.num_classes):
-            if c in self.skip_saving_channels:
+            if c in self.skip_saving_classes:
                 continue
             saver_keys.extend([f"prob_{c}", f"pred_{c}"])
-        saver_keys.extend(save_extra_keys)
+            if not is_single_channel_mask:
+                saver_keys.append(f"mask_{c}")
 
         saver = SaveImaged(
             keys=saver_keys,
@@ -87,20 +92,29 @@ class SegEvaluator(DefaultEvaluator):
             # Convert to regular Tensors (no embedded meta), otherwise saver will ignore provided metadata.
             probs_i = torch.Tensor(volume_probs_seg[i])
             preds_i = torch.Tensor(volume_preds_seg[i])
+            image_i = torch.Tensor(batch_data["image"][i])
+            mask_i = torch.Tensor(batch_data['mask'][i])  # (C_or_1, ...)
 
-            sample_dict = {}
+            sample_dict = {
+                "image": image_i,
+                "image_meta_dict": {**meta_dict_img, "key": "image"}
+            }
+            if is_single_channel_mask:
+                sample_dict["mask"] = mask_i
+                sample_dict["mask_meta_dict"] = {**meta_dict_img, "key": "mask"}
+
             for c in range(self.num_classes):
-                if c in self.skip_saving_channels:
+                if c in self.skip_saving_classes:
                     continue
                 cat_name = self.category_names["SEG"][c]
                 sample_dict[f"prob_{c}"] = probs_i[c:c + 1]
-                sample_dict[f"prob_{c}_meta_dict"] = {**meta_dict_img, "key": f"{cat_name}_prob"}
+                sample_dict[f"prob_{c}_meta_dict"] = {**meta_dict_img, "key": f"prob_{cat_name}"}
                 sample_dict[f"pred_{c}"] = preds_i[c:c + 1]
-                sample_dict[f"pred_{c}_meta_dict"] = {**meta_dict_img, "key": f"{cat_name}_pred"}
-
-            for key in save_extra_keys:
-                sample_dict[key] = torch.Tensor(batch_data[key][i])
-                sample_dict[f"{key}_meta_dict"] = {**meta_dict_img, "key": key}
+                sample_dict[f"pred_{c}_meta_dict"] = {**meta_dict_img, "key": f"pred_{cat_name}"}
+                if not is_single_channel_mask:
+                    mask_c = mask_i[c:c + 1].to(torch.uint8)
+                    sample_dict[f"mask_{c}"] = mask_c
+                    sample_dict[f"mask_{c}_meta_dict"] = {**meta_dict_img, "key": f"mask_{cat_name}"}
 
             saver(sample_dict)
             filename = os.path.basename(get_filename_from_meta(meta_dict_img))
