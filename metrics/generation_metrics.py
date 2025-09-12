@@ -90,7 +90,7 @@ class ImageQualityMetric(MetricBase):
             "SSIM": float(np.mean(self.ssim_scores)) if self.ssim_scores else 0.0
         }
 
-    def get_name_value(self, metric_data: dict, metric_name: str = "MSE", **kwargs) -> NameValuePair:
+    def get_name_value(self, metric_data: dict, metric_name: str = "SSIM", **kwargs) -> NameValuePair:
         if metric_name not in metric_data:
             raise ValueError(f"metric_name must be one of {list(metric_data.keys())}.")
         return NameValuePair(f"{self.name}_{metric_name}", metric_data[metric_name])
