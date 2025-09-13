@@ -86,8 +86,8 @@ class GANEvaluator(DefaultEvaluator):
         """
         Evaluate a batch of data with GAN model using sliding-window inference.
         """
-        masks = batch_data['mask'].to(self.device)          # Shape: (B, C, H, W, D)
         real_images = batch_data['image'].to(self.device)   # Reference real images
+        masks = batch_data['mask'].to(self.device, dtype=real_images.dtype)          # Shape: (B, C, H, W, D)
 
         self.model.eval()
 

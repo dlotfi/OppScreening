@@ -53,6 +53,7 @@ class DefaultInitTransformsd(TransformsBundle):
             image_only: bool = True,
             resample_labels_to_match_images: bool = False,
             labels_resampling_mode: str = "nearest",
+            labels_dtype: torch.dtype = torch.uint8,
             intensity_range: Sequence[float] | None = None,
             zscore_normalize: bool = False,
             log_stats: bool | str = False,
@@ -65,6 +66,7 @@ class DefaultInitTransformsd(TransformsBundle):
         self.image_only = image_only
         self.resample_labels_to_match_images = resample_labels_to_match_images
         self.labels_resampling_mode = labels_resampling_mode
+        self.labels_dtype = labels_dtype
         self.image_keys = [k for k in self.keys if k not in self.label_keys]
         if self.resample_labels_to_match_images and len(self.image_keys) > 1:
             warnings.warn(
@@ -105,6 +107,7 @@ class DefaultInitTransformsd(TransformsBundle):
             mt.NormalizeIntensityd(
                 keys=self.image_keys, nonzero=True, channel_wise=True
             ) if self.zscore_normalize else None,
+            mt.EnsureTyped(keys=self.label_keys, dtype=self.labels_dtype),
         ]
 
 

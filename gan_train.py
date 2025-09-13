@@ -85,14 +85,14 @@ class GANTrainer(DefaultTrainer):
     def train_batch(self, batch_data):
         start = time.time()
 
-        masks = batch_data['mask'].to(self.device)  # Input masks
-        real_cts = batch_data['image'].to(self.device)  # Target CT images
+        real_images = batch_data['image'].to(self.device)  # Target images
+        masks = batch_data['mask'].to(self.device, dtype=real_images.dtype)  # Input masks
 
         # Train discriminator
-        d_loss, d_loss_stats = self._train_discriminator_step(masks, real_cts)
+        d_loss, d_loss_stats = self._train_discriminator_step(masks, real_images)
 
         # Train generator
-        g_loss, g_loss_stats = self._train_generator_step(masks, real_cts)
+        g_loss, g_loss_stats = self._train_generator_step(masks, real_images)
 
         total_loss = g_loss + d_loss
 
@@ -102,7 +102,7 @@ class GANTrainer(DefaultTrainer):
         stats.update(g_loss_stats)
         return total_loss, stats
 
-    def _train_discriminator_step(self, masks, real_cts):
+    def _train_discriminator_step(self, masks, real_images):
         """Train discriminator for one step"""
         self.discriminator.train()
         self.generator.eval()  # Don't update generator
@@ -111,13 +111,13 @@ class GANTrainer(DefaultTrainer):
         self.discriminator_optimizer.zero_grad()
 
         with torch.amp.autocast(self.device.type):
-            # Generate fake CTs
+            # Generate fake images
             with torch.no_grad():
-                fake_cts = self.generator(masks)
+                fake_images = self.generator(masks)
 
             # Create the combined inputs for real and fake data
-            real_combined = torch.cat([masks, real_cts], dim=1)
-            fake_combined = torch.cat([masks, fake_cts.detach()], dim=1)
+            real_combined = torch.cat([masks, real_images], dim=1)
+            fake_combined = torch.cat([masks, fake_images.detach()], dim=1)
 
             # Combine them into a single batch for one forward pass
             # This doubles the batch size seen by the discriminator
@@ -149,7 +149,7 @@ class GANTrainer(DefaultTrainer):
 
         return d_loss.item(), d_loss_stats
 
-    def _train_generator_step(self, masks, real_cts):
+    def _train_generator_step(self, masks, real_images):
         """Train generator for one step"""
         self.generator.train()
         self.discriminator.eval()  # Don't update discriminator
@@ -158,19 +158,19 @@ class GANTrainer(DefaultTrainer):
         self.optimizer.zero_grad()
 
         with torch.amp.autocast(self.device.type):
-            # Generate fake CTs
-            fake_cts = self.generator(masks)
+            # Generate fake images
+            fake_images = self.generator(masks)
 
             # Adversarial loss (fool discriminator)
-            fake_combined = torch.cat([masks, fake_cts], dim=1)
+            fake_combined = torch.cat([masks, fake_images], dim=1)
             pred_fake = self.discriminator(fake_combined)
 
             # Calculate generator loss using the combined loss
             g_loss = self.criterion(
                 prediction=pred_fake,
                 target_is_real=True,
-                fake_image=fake_cts,
-                real_image=real_cts
+                fake_image=fake_images,
+                real_image=real_images
             )
 
             g_loss_stats = {}

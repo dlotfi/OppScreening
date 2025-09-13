@@ -32,11 +32,15 @@ class PartitionedDataLoader(DataLoader, ABC):
             lazy=False  # make sure transforms are not applied lazily, as it causes issues
         )
         if split_config.cache_rate:
+            cache_num_workers = split_config.cache_num_workers or split_config.num_workers
+            logger.info(f"{self.__class__.__name__}:  "
+                        f"Caching dataset (rate={split_config.cache_rate:.1f}, "
+                        f"num_workers={cache_num_workers}) ...")
             dataset = CacheDataset(
                 data_partition,
                 transform=compose_transform,
                 cache_rate=split_config.cache_rate,
-                num_workers=split_config.num_workers,
+                num_workers=cache_num_workers,
             )
         else:
             dataset = Dataset(data_partition, transform=compose_transform)
