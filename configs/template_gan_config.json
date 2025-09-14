@@ -75,8 +75,9 @@
     },
     "eval": {
         "split": "TEST",
-        "num_workers": 8,
+        "num_workers": 1,
         "cache_rate": 1.0,
+        "cache_num_workers": 8,
         "sw_patch_size": [64, 64, 64],
         "sw_batch_size": 16,
         "sw_overlap": 0.25

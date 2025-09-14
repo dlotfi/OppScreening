@@ -52,7 +52,8 @@ class PartitionedDataLoader(DataLoader, ABC):
             batch_size=batch_size,
             shuffle=shuffle,
             num_workers=split_config.num_workers,
-            pin_memory=False
+            pin_memory=True,
+            persistent_workers=True
         )
 
     @classmethod
