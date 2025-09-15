@@ -24,13 +24,6 @@ def get_norm_layer(norm_type="batch"):
         raise ValueError(f"'{norm_type}' normalization layer is not supported.")
     return norm_layer
 
-
-def add_bias(norm_layer):
-    """Check if a bias should be added to a conv layer."""
-    if type(norm_layer) == functools.partial:
-        norm_layer = norm_layer.func
-    return norm_layer == nn.InstanceNorm3d
-
 def init_weights(net, init_type='normal', init_gain=0.02):
     """
     Initialize network weights.
@@ -101,24 +94,26 @@ class UNetSkipConnectionBlock(nn.Module):
     This is a recursive module.
     """
     def __init__(self, outer_nc, inner_nc, in_channels=None, submodule=None,
-                 outermost=False, innermost=False, norm_layer=nn.BatchNorm3d, use_dropout=False,
-                 upsample_type='deconvolution', n_splits=4):
+                 outermost=False, innermost=False, norm_layer='batch', use_dropout=False,
+                 upsample_type='deconvolution', n_splits=4, last_activation='tanh'):
         super().__init__()
         self.outermost = outermost
-        use_bias = add_bias(norm_layer)
+        use_bias = norm_layer == 'instance'
+        norm_layer_cls = get_norm_layer(norm_layer)
         if in_channels is None:
             in_channels = outer_nc
 
         downconv = nn.Conv3d(in_channels, inner_nc, kernel_size=4, stride=2, padding=1, bias=use_bias)
         downrelu = nn.LeakyReLU(0.2, True)
-        downnorm = norm_layer(inner_nc)
+        downnorm = norm_layer_cls(inner_nc)
         uprelu = nn.ReLU(True)
-        upnorm = norm_layer(outer_nc)
+        upnorm = norm_layer_cls(outer_nc)
 
         if outermost:
             up = self._build_upsample_layer(inner_nc * 2, outer_nc, upsample_type, use_bias, n_splits)
+            act = self._build_activation(last_activation)
             down = [downconv]
-            model = down + [submodule] + [uprelu] + up + [nn.Tanh()]
+            model = down + [submodule] + [uprelu] + up + [act]
         elif innermost:
             up = self._build_upsample_layer(inner_nc, outer_nc, upsample_type, use_bias, n_splits)
             down = [downrelu, downconv]
@@ -132,6 +127,16 @@ class UNetSkipConnectionBlock(nn.Module):
             model = model_parts
 
         self.model = nn.Sequential(*model)
+
+    @staticmethod
+    def _build_activation(activation_name):
+        if activation_name is None or activation_name == 'none' or activation_name == 'identity':
+            return nn.Identity()
+        if activation_name == 'tanh':
+            return nn.Tanh()
+        if activation_name == 'sigmoid':
+            return nn.Sigmoid()
+        raise ValueError(f"Unsupported activation: {activation_name}")
 
     def _build_upsample_layer(self, in_c, out_c, upsample_type, use_bias, n_splits):
         if upsample_type == 'deconvolution':
@@ -171,27 +176,26 @@ class UNetGenerator(nn.Module):
 
     def __init__(self, in_channels, out_channels, n_downsampling=6, ngf=64,
                  norm_layer="batch", use_dropout=False, upsample_type='deconvolution', n_splits=4,
-                 init_type='normal', init_gain=0.02):
+                 init_type='normal', init_gain=0.02, last_activation='tanh'):
         super().__init__()
-        norm_layer_cls = get_norm_layer(norm_layer)
 
         # Build U-Net recursively
-        unet_block = UNetSkipConnectionBlock(ngf * 8, ngf * 8, submodule=None, norm_layer=norm_layer_cls,
+        unet_block = UNetSkipConnectionBlock(ngf * 8, ngf * 8, submodule=None, norm_layer=norm_layer,
                                              innermost=True, upsample_type=upsample_type, n_splits=n_splits)
         for _ in range(n_downsampling - 5):
-            unet_block = UNetSkipConnectionBlock(ngf * 8, ngf * 8, submodule=unet_block, norm_layer=norm_layer_cls,
+            unet_block = UNetSkipConnectionBlock(ngf * 8, ngf * 8, submodule=unet_block, norm_layer=norm_layer,
                                                  use_dropout=use_dropout, upsample_type=upsample_type,
                                                  n_splits=n_splits)
 
-        unet_block = UNetSkipConnectionBlock(ngf * 4, ngf * 8, submodule=unet_block, norm_layer=norm_layer_cls,
+        unet_block = UNetSkipConnectionBlock(ngf * 4, ngf * 8, submodule=unet_block, norm_layer=norm_layer,
                                              upsample_type=upsample_type, n_splits=n_splits)
-        unet_block = UNetSkipConnectionBlock(ngf * 2, ngf * 4, submodule=unet_block, norm_layer=norm_layer_cls,
+        unet_block = UNetSkipConnectionBlock(ngf * 2, ngf * 4, submodule=unet_block, norm_layer=norm_layer,
                                              upsample_type=upsample_type, n_splits=n_splits)
-        unet_block = UNetSkipConnectionBlock(ngf, ngf * 2, submodule=unet_block, norm_layer=norm_layer_cls,
+        unet_block = UNetSkipConnectionBlock(ngf, ngf * 2, submodule=unet_block, norm_layer=norm_layer,
                                              upsample_type=upsample_type, n_splits=n_splits)
         self.model = UNetSkipConnectionBlock(out_channels, ngf, in_channels=in_channels, submodule=unet_block,
-                                             outermost=True, norm_layer=norm_layer_cls, upsample_type=upsample_type,
-                                             n_splits=n_splits)
+                                             outermost=True, norm_layer=norm_layer, upsample_type=upsample_type,
+                                             n_splits=n_splits, last_activation=last_activation)
 
         init_weights(self, init_type, init_gain)
 
@@ -232,8 +236,8 @@ class PatchGANDiscriminator(nn.Module):
         if extra_stride1_blocks < 0:
             raise ValueError("extra_stride1_blocks must be >= 0")
 
+        use_bias = norm_layer == 'instance'
         norm_layer_cls = get_norm_layer(norm_layer)
-        use_bias = add_bias(norm_layer_cls)
 
         def sn(module):
             return nn.utils.spectral_norm(module) if use_spectral_norm else module

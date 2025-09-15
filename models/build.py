@@ -82,7 +82,8 @@ def build_model(model_cfg, deterministic_algorithms):
             norm_layer=model_cfg.norm_layer,
             use_dropout=model_cfg.use_dropout or False,
             n_downsampling=model_cfg.n_downsampling or 6,
-            upsample_type=model_cfg.upsample_type or 'deconvolution'
+            upsample_type=model_cfg.upsample_type or 'deconvolution',
+            last_activation=model_cfg.last_activation or 'tanh'
         )
         # todo: check deterministic algorithms support for UNetGenerator
         return generator
