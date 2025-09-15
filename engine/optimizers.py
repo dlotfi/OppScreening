@@ -1,7 +1,10 @@
 from torch.optim import Adam, SGD, AdamW
 
+from utils import Config
+
 
 def build_optimizer(optim_cfg, params):
+    optim_cfg = Config(optim_cfg)
     optim_name = optim_cfg.name.lower()
     if optim_name == 'sgd':
         return SGD(

@@ -4,13 +4,19 @@ import torch
 import torch.nn as nn
 
 
+###########################################################
+#                    Helper Functions                     #
+###########################################################
+
 def get_norm_layer(norm_type="batch"):
     """
     Return a normalization layer.
     For BatchNorm, we use learnable affine parameters and track running statistics.
     For InstanceNorm, we do not use learnable affine parameters. We do not track running statistics.
     """
-    if norm_type == "batch":
+    if norm_type is None or norm_type == "none":
+        norm_layer = lambda x: nn.Identity()
+    elif norm_type == "batch":
         norm_layer = functools.partial(nn.BatchNorm3d, affine=True, track_running_stats=True)
     elif norm_type == "instance":
         norm_layer = functools.partial(nn.InstanceNorm3d, affine=False, track_running_stats=False)
@@ -54,6 +60,9 @@ def init_weights(net, init_type='normal', init_gain=0.02):
 
     net.apply(init_func)
 
+###########################################################
+#                    UNet Generator 3D                    #
+###########################################################
 
 class LinearAdditiveUpsample(nn.Module):
     """
@@ -189,7 +198,9 @@ class UNetGenerator(nn.Module):
     def forward(self, input):
         return self.model(input)
 
-
+###########################################################
+#                PatchGAN Discriminator 3D                #
+###########################################################
 
 class PatchGANDiscriminator(nn.Module):
     """

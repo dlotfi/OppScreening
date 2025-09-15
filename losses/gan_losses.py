@@ -13,7 +13,7 @@ class GANLoss(_Loss):
                  target_fake_label: float = 0.0):
         """
         Args:
-            gan_mode: Type of GAN loss ('lsgan', 'vanilla', 'wgangp')
+            gan_mode: Type of GAN loss ('lsgan', 'vanilla', 'wgan')
             target_real_label: Label for real samples
             target_fake_label: Label for fake samples
         """
@@ -26,7 +26,7 @@ class GANLoss(_Loss):
             self.loss = nn.MSELoss()
         elif gan_mode == 'vanilla':
             self.loss = nn.BCEWithLogitsLoss()
-        elif gan_mode == 'wgangp':
+        elif gan_mode == 'wgan':
             self.loss = None
         else:
             raise NotImplementedError(f'GAN mode {gan_mode} not implemented')
@@ -48,7 +48,7 @@ class GANLoss(_Loss):
         if self.gan_mode in ("lsgan", "vanilla"):
             target = self._get_target(prediction, target_is_real)
             return self.loss(prediction, target)
-        # wgangp
+        # wgan
         return -prediction.mean() if target_is_real else prediction.mean()
 
 

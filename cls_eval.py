@@ -25,7 +25,7 @@ class ClsEvaluator(DefaultEvaluator):
 
     @classmethod
     def build_eval_loader(cls, cfg, logger, debug):
-        return get_eval_loader(cfg, logger, debug, split="TEST", keep_meta=True)
+        return get_eval_loader(cfg, logger, debug, split=cfg.eval.split, keep_meta=True)
 
     @classmethod
     def build_metrics(cls, cfg, category_names):

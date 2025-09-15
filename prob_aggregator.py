@@ -1,9 +1,11 @@
 import torch
 
+from utils import Config
+
 
 class ProbabilityAggregator:
     def __init__(self, agg_cfg):
-        self.cfg = agg_cfg or {"name": "avg"}
+        self.cfg = Config(agg_cfg or {"name": "avg"})
         self._methods = {
             "avg": self._avg_pooling,
             "max": self._max_pooling,
@@ -231,7 +233,6 @@ class ProbabilityAggregator:
 
 
 def test_prob_aggregator():
-    from utils import DefaultEasyDict
     # Synthesize data
     H, W, D = 96, 96, 96
     lesion_sizes = {"large_lesion": 15, "small_lesion": 1}
@@ -275,7 +276,7 @@ def test_prob_aggregator():
 
         # Apply each strategy and print the results
         for agg_cfg in agg_strategies:
-            aggregator = ProbabilityAggregator(DefaultEasyDict(agg_cfg))
+            aggregator = ProbabilityAggregator(agg_cfg)
             aggregated_probs = aggregator.get_aggregated_probs(probs)
             print(f"Strategy: {agg_cfg['name']}")
             print(f"Aggregated Probabilities: {aggregated_probs}")

@@ -2,12 +2,14 @@ from monai.networks.layers import Norm
 from monai.networks.nets import DenseNet121, resnet50, UNet, SwinUNETR
 from monai.networks.nets.densenet import _Transition
 
+from utils import Config
 from .Universal_model import Universal_model
 from .pix2pix import UNetGenerator, PatchGANDiscriminator
 from .pool3d import DeterministicPool3d
 
 
 def build_model(model_cfg, deterministic_algorithms):
+    model_cfg = Config(model_cfg)
     in_channels = model_cfg.in_channels or 1
     model_name = model_cfg.name.lower()
     num_classes = model_cfg.num_classes
@@ -77,7 +79,7 @@ def build_model(model_cfg, deterministic_algorithms):
             in_channels=in_channels,
             out_channels=model_cfg.out_channels,
             ngf=model_cfg.ngf or 64,
-            norm_layer=model_cfg.norm_layer or 'batch',
+            norm_layer=model_cfg.norm_layer,
             use_dropout=model_cfg.use_dropout or False,
             n_downsampling=model_cfg.n_downsampling or 6,
             upsample_type=model_cfg.upsample_type or 'deconvolution'
@@ -90,7 +92,7 @@ def build_model(model_cfg, deterministic_algorithms):
             ndf=model_cfg.ndf or 64,
             n_layers=model_cfg.n_layers or 3,
             extra_stride1_blocks=model_cfg.extra_stride1_blocks or 0,
-            norm_layer=model_cfg.norm_layer or 'batch',
+            norm_layer=model_cfg.norm_layer,
             use_spectral_norm=model_cfg.use_spectral_norm or False,
         )
         # todo: check deterministic algorithms support for PatchGANDiscriminator

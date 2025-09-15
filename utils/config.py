@@ -7,7 +7,7 @@ from easydict import EasyDict
 from .comm import is_main_process
 
 
-class DefaultEasyDict(EasyDict):
+class Config(EasyDict):
     def __init__(self, *args, default=None, **kwargs):
         super().__init__(*args, **kwargs)
         self._default = default
@@ -15,7 +15,7 @@ class DefaultEasyDict(EasyDict):
         # Convert nested dictionaries to DefaultEasyDict recursively
         for key, value in self.items():
             if isinstance(value, dict):
-                self[key] = DefaultEasyDict(value, default=default)
+                self[key] = Config(value, default=default)
 
     def __missing__(self, key):
         return self._default
@@ -38,7 +38,7 @@ class DefaultEasyDict(EasyDict):
         """Return a JSON-serializable dictionary without the _default key."""
 
         def _convert(o):
-            if isinstance(o, DefaultEasyDict):
+            if isinstance(o, Config):
                 return o.to_dict()
             if isinstance(o, (list, tuple)):
                 return [_convert(v) for v in o]
@@ -74,7 +74,7 @@ def load_config(config_file, opts):
         config = json.load(f)
     if opts:
         config = _override_nested_config(config, opts)
-    cfg = DefaultEasyDict(config, default=None)
+    cfg = Config(config, default=None)
     if cfg.run_dir is None:
         config_name = os.path.splitext(os.path.basename(config_file))[0]
         cfg.run_dir = os.path.join('runs', cfg.dataset.name, config_name)

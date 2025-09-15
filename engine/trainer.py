@@ -10,7 +10,7 @@ from data import get_train_loader, get_eval_loader
 from losses import build_loss
 from models import build_model, create_ddp_model
 from utils import get_torch_device, setup_logger, set_deterministic, average_stats, TensorboardWriter, NameValuePair, \
-    ensure_sequence
+    ensure_sequence, Config
 from .checkpoint import CheckpointSaver
 from .evaluator import DefaultEvaluator
 from .optimizers import build_optimizer
@@ -19,7 +19,7 @@ from .schedulers import build_scheduler
 
 class DefaultTrainer:
     def __init__(self, cfg, debug, **kwargs):
-        self.cfg = cfg
+        self.cfg = Config(cfg)
         self.debug = debug
         # Populate all the attributes with the provided kwargs
         for key, value in kwargs.items():

@@ -6,14 +6,14 @@ import monai.transforms as mt
 import pandas as pd
 from monai.data import Dataset, CacheDataset, DataLoader, partition_dataset
 
-from utils import get_rank, get_world_size
+from utils import get_rank, get_world_size, Config
 from .transforms import DefaultInitTransformsd, DefaultFinalTransformsd, RandomPatchd, SafeSaveImaged
 
 
 class PartitionedDataLoader(DataLoader, ABC):
     def __init__(self, cfg, split_config, seed, logger, shuffle: bool, debug: bool):
-        self.cfg = cfg
-        self.split_config = split_config
+        self.cfg = Config(cfg)
+        self.split_config = Config(split_config)
         self.logger = logger
         self.debug = debug
         self.category_names = self._get_category_names()
@@ -115,8 +115,8 @@ class GenericBaseDataLoader(PartitionedDataLoader, ABC):
 
 
 class GenericTrainDataLoader(GenericBaseDataLoader):
-    def __init__(self, cfg, logger, seed, debug=False):
-        super().__init__(cfg, logger, seed, debug, split="TRAIN")
+    def __init__(self, cfg, logger, seed, debug=False, split="TRAIN"):
+        super().__init__(cfg, logger, seed, debug, split)
 
     def _get_transforms(self):
         keys = ['image', 'label']

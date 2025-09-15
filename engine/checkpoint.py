@@ -3,12 +3,12 @@ import inspect
 
 import torch
 
-from utils import get_rank, NameValuePair
+from utils import get_rank, NameValuePair, Config
 
 
 class CheckpointSaver:
     def __init__(self, cfg, logger):
-        self.cfg = cfg
+        self.cfg = Config(cfg)
         self.distributed_rank = get_rank()
         self.checkpoint_dir = os.path.join(self.cfg.run_dir, "checkpoints")
         self.logger = logger

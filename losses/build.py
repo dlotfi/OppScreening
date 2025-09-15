@@ -5,7 +5,7 @@ from monai.losses import FocalLoss, DiceCELoss
 from torch import nn
 from torch.nn.modules.loss import _Loss
 
-from utils import to_tensor
+from utils import to_tensor, Config
 from .deterministic_losses import DeterministicCrossEntropyLoss, DeterministicDiceCELoss
 from .gan_losses import GANLoss, GradientPenaltyLoss
 from .kd_losses import KDLoss, ProtoLoss
@@ -16,6 +16,7 @@ def build_loss(loss_cfg, deterministic_algorithms) -> _Loss:
         loss = MultiLoss(loss_cfg, deterministic_algorithms)
         return loss
 
+    loss_cfg = Config(loss_cfg)
     loss_name = loss_cfg.name.lower()
     if loss_name == 'crossentropy':
         if loss_cfg.bce:
@@ -101,6 +102,7 @@ class ParameterMappedLoss(_Loss):
 class MultiLoss(_Loss):
     def __init__(self, loss_cfgs: List, deterministic_algorithms: bool = False):
         super().__init__()
+        loss_cfgs = [Config(cfg) for cfg in loss_cfgs]
         for cfg in loss_cfgs:
             assert cfg.alpha is not None, f"alpha must be specified for loss `{cfg.name}`"
         self.names = [cfg.name for cfg in loss_cfgs]

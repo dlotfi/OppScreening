@@ -2,7 +2,7 @@ from itertools import accumulate
 
 from torch.optim.lr_scheduler import CosineAnnealingLR, PolynomialLR, LambdaLR, LinearLR, SequentialLR
 
-from utils import ensure_sequence
+from utils import ensure_sequence, Config
 
 
 def build_scheduler(scheduler_cfg, optimizer, scheduler_steps):
@@ -39,7 +39,7 @@ def build_scheduler(scheduler_cfg, optimizer, scheduler_steps):
     """
     if scheduler_cfg is None:
         scheduler_cfg = {'name': 'constant'}
-    scheduler_cfg = ensure_sequence(scheduler_cfg)
+    scheduler_cfg = [Config(cfg) for cfg in ensure_sequence(scheduler_cfg)]
 
     if len(scheduler_cfg) == 0:
         raise ValueError("scheduler_cfg list is empty")

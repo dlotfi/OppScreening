@@ -9,13 +9,13 @@ from data import get_eval_loader
 from models import build_model, create_ddp_model
 from losses import build_loss
 from metrics import MetricBase, CumulativeMetricWrapper
-from utils import get_torch_device, setup_logger, set_deterministic, NameValuePair
+from utils import get_torch_device, setup_logger, set_deterministic, NameValuePair, Config
 from .checkpoint import CheckpointSaver
 
 
 class DefaultEvaluator:
     def __init__(self, cfg, debug: bool, output_results: bool, **kwargs):
-        self.cfg = cfg
+        self.cfg = Config(cfg)
         self.debug = debug
         self.output_results = output_results
         # Populate all the attributes with the provided kwargs

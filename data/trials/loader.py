@@ -56,8 +56,8 @@ class TriALSBaseDataLoader(PartitionedDataLoader, ABC):
 
 
 class TriALSSegTrainDataLoader(TriALSBaseDataLoader):
-    def __init__(self, cfg, logger, seed, debug=False):
-        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split="TRAIN")
+    def __init__(self, cfg, logger, seed, debug=False, split="TRAIN"):
+        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split=split)
 
     def _get_transforms(self):
         roi_keys = ['mask'] + (['crop_roi'] if self.cfg.preprocess.crop_roi else [])
@@ -169,13 +169,13 @@ class TriALSSegEvalDataLoader(TriALSBaseDataLoader):
 
 
 def test_TriALSDataLoader():
-    from utils import setup_logger, TraceObjectsOnly, DefaultEasyDict
+    from utils import setup_logger, TraceObjectsOnly
     from monai.utils import WorkflowProfiler
     import torch.multiprocessing as mp
     mp.set_sharing_strategy('file_system')
 
     # os.environ["MONAI_DEBUG"] = "True"
-    cfg = DefaultEasyDict({
+    cfg = {
         "run_dir": "runs",
         "dataset": {
             "name": "TriALS",
@@ -205,7 +205,7 @@ def test_TriALSDataLoader():
             "num_workers": 0,
             "cache_rate": 0.0,
         }
-    })
+    }
 
     logger = setup_logger(name="TestTriALSDataLoader", output="runs/loader_log.txt", debug=True)
     train_loader = TriALSSegTrainDataLoader(cfg, logger, seed=0, debug=True)
