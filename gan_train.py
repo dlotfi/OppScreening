@@ -13,7 +13,6 @@ class GANTrainer(DefaultTrainer):
     def __init__(self, cfg, debug, **kwargs):
         # Initialize with generator as the main model
         super().__init__(cfg, debug, **kwargs)
-        assert cfg.task == "GAN", f"Task should be 'GAN', got '{cfg.task}'"
 
         # Build discriminator and its components
         self.discriminator = build_model(

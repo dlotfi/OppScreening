@@ -8,9 +8,6 @@ from utils import load_config, average_stats
 
 
 class ClsTrainer(DefaultTrainer):
-    def __init__(self, cfg, debug, **kwargs):
-        super().__init__(cfg, debug, **kwargs)
-        assert cfg.task == "Classification", f"Task should be 'Classification', got '{cfg.task}'"
 
     @classmethod
     def build_eval_loader(cls, cfg, logger, debug):

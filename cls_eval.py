@@ -16,7 +16,6 @@ from utils import sliding_patch_inference, get_filename_from_meta, name_with_key
 class ClsEvaluator(DefaultEvaluator):
     def __init__(self, cfg, debug: bool, output_results: bool, **kwargs):
         super().__init__(cfg, debug, output_results, **kwargs)
-        assert cfg.task == "Classification", f"Task should be 'Classification', got '{cfg.task}'"
         self.prob_aggregator = ProbabilityAggregator(cfg.eval.prob_aggregator)
         self.category_names = self.eval_loader.category_names
         self.num_classes = self.cfg.model.num_classes

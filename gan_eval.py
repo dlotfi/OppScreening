@@ -12,7 +12,6 @@ from utils import name_with_key_formatter, load_config
 class GANEvaluator(DefaultEvaluator):
     def __init__(self, cfg, debug: bool, output_results: bool, **kwargs):
         super().__init__(cfg, debug, output_results, **kwargs)
-        assert cfg.task == "GAN", f"Task should be 'GAN', got '{cfg.task}'"
         self.category_names = self.eval_loader.category_names
         self.num_classes = self.cfg.model.in_channels  # Number of input channels (e.g., segmentation masks)
         # Expand single-logit binary model to 2 classes internally

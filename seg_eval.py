@@ -17,7 +17,6 @@ import pandas as pd
 class SegEvaluator(DefaultEvaluator):
     def __init__(self, cfg, debug: bool, output_results: bool, **kwargs):
         super().__init__(cfg, debug, output_results, **kwargs)
-        assert cfg.task == "Segmentation", f"Task should be 'Segmentation', got '{cfg.task}'"
         self.prob_aggregator = ProbabilityAggregator(cfg.eval.prob_aggregator)
         self.category_names = self.eval_loader.category_names
         self.num_classes = self.cfg.model.num_classes
