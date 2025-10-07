@@ -10,8 +10,6 @@ from utils import load_config, NameValuePair
 class SegMultiLabelEvaluator(SegEvaluator):
     def __init__(self, cfg, debug: bool, output_results: bool, **kwargs):
         super().__init__(cfg, debug, output_results, **kwargs)
-        assert cfg.eval.binary_category, \
-            "binary_category must be True for SegMultiLabelEvaluator."
         self.post_pred_transform = AsDiscrete(threshold=self.cfg.eval.threshold)
 
     def get_main_metric_name_value(self, metrics_data) -> NameValuePair:

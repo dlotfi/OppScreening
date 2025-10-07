@@ -64,12 +64,15 @@ class Universal_model(nn.Module):
                 loaded_embedding = value_to_load
                 target_embedding = current_model_dict[processed_key].clone()
                 unpopulated_indices = set(range(target_embedding.shape[0]))
+                mapped_indices = set()
                 for i, src_idx in enumerate(self.embedding_mapping):
                     if src_idx == -1:
                         continue  # Skip if the mapping is -1
                     unpopulated_indices.discard(i)
                     target_embedding[i] = loaded_embedding[src_idx]
-                    logger.info(f"Mapping checkpoint's organ_embedding[{src_idx}] -> model's organ_embedding[{i}]")
+                    mapped_indices.add(f"{src_idx} -> {i}")
+                if len(mapped_indices) > 0:
+                    logger.info(f"Mapped indices in organ_embedding: {mapped_indices}")
                 if len(unpopulated_indices) > 0:
                     logger.info(f"Unmapped indices in organ_embedding: {unpopulated_indices}")
                 store_dict[processed_key] = target_embedding
