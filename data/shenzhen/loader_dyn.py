@@ -8,8 +8,10 @@ from monai.data import MetaTensor
 from monai.utils import MetaKeys
 
 import data.transforms as t
+from data.augmentations import Augmentationsd
 from data.shenzhen.common import get_dataset_categories
-from data.shenzhen.transforms import MultiLabelToBinaryMaskd, MultiplyMaskByCatd, Augmentationsd, LogImageShaped
+from data.shenzhen.transforms import MultiLabelToBinaryMaskd, BinaryMaskToGlobalLabeld, \
+    MultiplyMaskByCatd, FgBgThresholdToIndicesd
 from data.loader import PartitionedDataLoader
 
 
@@ -65,18 +67,7 @@ class ShenzhenBaseDataLoaderDyn(PartitionedDataLoader, ABC):
                 "crop_roi": f'{crop_roi_dir}/{row["ExaminationNo"]}{image_postfix}.nii.gz' if crop_roi else None,
             }
             data.append(data_item)
-        self._log_category_stats(data, self.category_names, self.logger)
         return data
-
-    @classmethod
-    def _log_category_stats(cls, data_list, category_names, logger):
-        category_stats = {category: 0 for category in category_names["CLS"]}
-        for data_item in data_list:
-            category_stats[category_names["CLS"][data_item["category"]]] += 1
-        logger.info(f"Category Stats (" +
-                    ", ".join(f"{category}: {count}" for category, count in category_stats.items()) +
-                    ")")
-        return category_stats
 
     @classmethod
     def _add_default_mask(cls, data, missing_keys):
@@ -98,6 +89,8 @@ class ShenzhenClsTrainDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
         keys = ['image', 'mask'] + (roi_keys if self.debug else [])
         
         transforms = [
+            # DEBUGGING: Log image path
+            t.LogFileNamed(name=self.logger.name, prefix='Loading Image', enabled=self.debug),
             t.DefaultInitTransformsd(
                 keys=['image'] + roi_keys,
                 label_keys=roi_keys,
@@ -110,8 +103,8 @@ class ShenzhenClsTrainDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
                 zscore_normalize=self.cfg.preprocess.zscore_normalize,
                 # log_stats=logger.name if debug else False
             ),
-            # DEBUGGING: Log image shape and path after loading
-            LogImageShaped(name=self.logger.name, include_filename=True, prefix='Loaded Image', enabled=self.debug),
+            # DEBUGGING: Log image shape after loading
+            t.LogImageShaped(name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
             # Ensemble ROIs into a single mask
             MultiLabelToBinaryMaskd(
                 keys=['roi_a', 'roi_p', 'roi_d'],
@@ -120,19 +113,19 @@ class ShenzhenClsTrainDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
                 ensemble_method='average'
             ),
             # Crop the non-empty part of the image
-            mt.Compose([
+            t.StaticCompose([
                 mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
                 # DEBUGGING: Log image shape after cropping the foreground
-                LogImageShaped(name=self.logger.name, prefix='Cropped Foreground Image', enabled=self.debug),
+                t.LogImageShaped(name=self.logger.name, prefix='Cropped Foreground Image', enabled=self.debug),
             ]),
             # Crop the ROI (Pancreas and its surrounding area) if provided
-            mt.Compose([
+            t.StaticCompose([
                 mt.CropForegroundd(keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True),
                 # DEBUGGING: Log image shape after cropping ROI
-                LogImageShaped(name=self.logger.name, prefix='Cropped ROI Image', enabled=self.debug),
+                t.LogImageShaped(name=self.logger.name, prefix='Cropped ROI Image', enabled=self.debug),
             ]) if self.cfg.preprocess.crop_roi else None,
             # Find positions having the criteria as foreground and background
-            t.FgBgThresholdToIndicesd(
+            FgBgThresholdToIndicesd(
                 keys='mask',
                 image_key='image',
                 fg_postfix='_fg_indices',
@@ -161,7 +154,7 @@ class ShenzhenClsTrainDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
             # Apply augmentations
             Augmentationsd(keys=keys),
             # Create a global label for each patch based on the mask
-            t.BinaryMaskToGlobalLabeld(
+            BinaryMaskToGlobalLabeld(
                 keys='mask',
                 output_postfix='_label',
                 threshold=self.cfg.train.patch_fg_threshold,
@@ -185,6 +178,8 @@ class ShenzhenClsEvalDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
         roi_keys = ['roi_a', 'roi_p', 'roi_d'] + (['crop_roi'] if self.cfg.preprocess.crop_roi else [])
         keys = ['image', 'mask'] + (roi_keys if self.debug else [])
         transforms = [
+            # DEBUGGING: Log image path
+            t.LogFileNamed(name=self.logger.name, prefix='Loading Image', enabled=self.debug),
             t.DefaultInitTransformsd(
                 keys=['image'] + roi_keys,
                 label_keys=roi_keys,
@@ -197,8 +192,8 @@ class ShenzhenClsEvalDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
                 zscore_normalize=self.cfg.preprocess.zscore_normalize,
                 log_stats=self.logger.name if self.debug else False
             ),
-            # DEBUGGING: Log image shape and path after loading
-            LogImageShaped(name=self.logger.name, include_filename=True, prefix='Loaded Image', enabled=self.debug),
+            # DEBUGGING: Log image shape after loading
+            t.LogImageShaped(name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
             # Ensemble ROIs into a single mask
             MultiLabelToBinaryMaskd(
                 keys=['roi_a', 'roi_p', 'roi_d'],
@@ -233,6 +228,8 @@ class ShenzhenSegTrainDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
         keys = ['image', 'mask'] + (roi_keys if self.debug else [])
 
         transforms = [
+            # DEBUGGING: Log image path
+            t.LogFileNamed(name=self.logger.name, prefix='Loading Image', enabled=self.debug),
             t.DefaultInitTransformsd(
                 keys=['image'] + roi_keys,
                 label_keys=roi_keys,
@@ -245,8 +242,8 @@ class ShenzhenSegTrainDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
                 zscore_normalize=self.cfg.preprocess.zscore_normalize,
                 # log_stats=logger.name if debug else False
             ),
-            # DEBUGGING: Log image shape and path after loading
-            LogImageShaped(name=self.logger.name, include_filename=True, prefix='Loaded Image', enabled=self.debug),
+            # DEBUGGING: Log image shape after loading
+            t.LogImageShaped(name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
             # Ensemble ROIs into a single mask
             MultiLabelToBinaryMaskd(
                 keys=['roi_a', 'roi_p', 'roi_d'],
@@ -257,22 +254,16 @@ class ShenzhenSegTrainDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
             # Make the binary mask discrete for segmentation task
             mt.AsDiscreted(keys='mask', threshold=0.5),
             # Crop the non-empty part of the image
-            mt.Compose([
+            t.StaticCompose([
                 mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
                 # DEBUGGING: Log image shape after cropping the foreground
-                LogImageShaped(name=self.logger.name, prefix='Cropped Foreground Image', enabled=self.debug),
+                t.LogImageShaped(name=self.logger.name, prefix='Cropped Foreground Image', enabled=self.debug),
             ]),
             # Crop the ROI (Pancreas and its surrounding area) if provided
-            mt.Compose([
+            t.StaticCompose([
                 mt.CropForegroundd(keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True),
                 # DEBUGGING: Log image shape after cropping ROI
-                LogImageShaped(name=self.logger.name, prefix='Cropped ROI Image', enabled=self.debug),
-            ]) if self.cfg.preprocess.crop_roi else None,
-            # Crop the ROI (Pancreas and its surrounding area) if provided
-            mt.Compose([
-                mt.CropForegroundd(keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True),
-                # DEBUGGING: Log image shape after cropping ROI
-                LogImageShaped(name=self.logger.name, prefix='Cropped ROI Image', enabled=self.debug),
+                t.LogImageShaped(name=self.logger.name, prefix='Cropped ROI Image', enabled=self.debug),
             ]) if self.cfg.preprocess.crop_roi else None,
             # Random patch sampling
             t.RandomPatchd(
@@ -304,6 +295,8 @@ class ShenzhenSegEvalDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
         roi_keys = ['roi_a', 'roi_p', 'roi_d'] + (['crop_roi'] if self.cfg.preprocess.crop_roi else [])
         keys = ['image', 'mask'] + (roi_keys if self.debug else [])
         transforms = [
+            # DEBUGGING: Log image path
+            t.LogFileNamed(name=self.logger.name, prefix='Loading Image', enabled=self.debug),
             t.DefaultInitTransformsd(
                 keys=['image'] + roi_keys,
                 label_keys=roi_keys,
@@ -316,8 +309,8 @@ class ShenzhenSegEvalDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
                 zscore_normalize=self.cfg.preprocess.zscore_normalize,
                 log_stats=self.logger.name if self.debug else False
             ),
-            # DEBUGGING: Log image shape and path after loading
-            LogImageShaped(name=self.logger.name, include_filename=True, prefix='Loaded Image', enabled=self.debug),
+            # DEBUGGING: Log image shape after loading
+            t.LogImageShaped(name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
             # Ensemble ROIs into a single mask
             MultiLabelToBinaryMaskd(
                 keys=['roi_a', 'roi_p', 'roi_d'],

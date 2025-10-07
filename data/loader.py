@@ -6,8 +6,8 @@ import monai.transforms as mt
 import pandas as pd
 from monai.data import Dataset, CacheDataset, DataLoader, partition_dataset
 
+import data.transforms as t
 from utils import get_rank, get_world_size, Config
-from .transforms import DefaultInitTransformsd, DefaultFinalTransformsd, RandomPatchd, SafeSaveImaged
 
 
 class PartitionedDataLoader(DataLoader, ABC):
@@ -21,6 +21,9 @@ class PartitionedDataLoader(DataLoader, ABC):
         self.transforms = self._get_transforms()
         self.transforms = [t for t in self.transforms if t is not None]
         data_list = self._read_data_list()
+        data_stats = self._format_stats_for_log(data_list)
+        if data_stats:
+            logger.info(f"{self.__class__.__name__}:  {data_stats}")
         data_partition = self._get_data_partition_for_current_process(
             data_list, shuffle, seed, False)
         if split_config.batch_size is None:
@@ -79,6 +82,15 @@ class PartitionedDataLoader(DataLoader, ABC):
     def _read_data_list(self) -> List:
         raise NotImplementedError("Subclasses must implement this method")
 
+    def _format_stats_for_log(self, data_list):
+        category_stats = {category: 0 for category in self.category_names["CLS"]}
+        for data_item in data_list:
+            category_stats[self.category_names["CLS"][data_item["category"]]] += 1
+        return \
+            f"Category Stats (" + \
+            ", ".join(f"{category}: {count}" for category, count in category_stats.items()) + ")"
+
+
 
 class GenericBaseDataLoader(PartitionedDataLoader, ABC):
     def __init__(self, cfg, logger, seed, debug, split):
@@ -121,7 +133,7 @@ class GenericTrainDataLoader(GenericBaseDataLoader):
     def _get_transforms(self):
         keys = ['image', 'label']
         transforms = [
-            DefaultInitTransformsd(
+            t.DefaultInitTransformsd(
                 keys=keys,
                 label_keys='label',
                 spacing=self.cfg.preprocess.spacing,
@@ -129,7 +141,7 @@ class GenericTrainDataLoader(GenericBaseDataLoader):
                 image_only=not self.debug,
                 log_stats=self.logger.name if self.debug else False
             ),
-            RandomPatchd(
+            t.RandomPatchd(
                 keys=keys,
                 image_key='image',
                 mask_key='label',
@@ -137,10 +149,10 @@ class GenericTrainDataLoader(GenericBaseDataLoader):
                 patch_per_sample=self.cfg.train.patch_per_sample,
                 patch_fg_num=self.cfg.train.patch_fg_num,
             ),
-            SafeSaveImaged(
+            t.SafeSaveImaged(
                 keys=keys, output_dir=os.path.join(self.cfg.run_dir, f"train_saved_samples")
             ) if self.debug else None,
-            DefaultFinalTransformsd(keys=keys, cleanup_keys=not self.debug)
+            t.DefaultFinalTransformsd(keys=keys, cleanup_keys=not self.debug)
         ]
         return transforms
 
@@ -152,7 +164,7 @@ class GenericEvalDataLoader(GenericBaseDataLoader):
     def _get_transforms(self):
         keys = ['image', 'label']
         transforms = [
-            DefaultInitTransformsd(
+            t.DefaultInitTransformsd(
                 keys=keys,
                 label_keys='label',
                 spacing=self.cfg.preprocess.spacing,
@@ -160,9 +172,9 @@ class GenericEvalDataLoader(GenericBaseDataLoader):
                 image_only=not self.debug,
                 log_stats=self.logger.name if self.debug else False
             ),
-            SafeSaveImaged(
+            t.SafeSaveImaged(
                 keys=keys, output_dir=os.path.join(self.cfg.run_dir, f"eval_saved_samples")
             ) if self.debug else None,
-            DefaultFinalTransformsd(keys=keys, cleanup_keys=not self.debug)
+            t.DefaultFinalTransformsd(keys=keys, cleanup_keys=not self.debug)
         ]
         return transforms

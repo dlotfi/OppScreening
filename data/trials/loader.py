@@ -5,8 +5,8 @@ import pandas as pd
 import monai.transforms as mt
 
 import data.transforms as t
+from data.augmentations import Augmentationsd
 from data.loader import PartitionedDataLoader
-from data.shenzhen.transforms import LogImageShaped, Augmentationsd
 
 
 class TriALSBaseDataLoader(PartitionedDataLoader, ABC):
@@ -64,6 +64,8 @@ class TriALSSegTrainDataLoader(TriALSBaseDataLoader):
         keys = ['image'] + roi_keys
 
         transforms = [
+            # DEBUGGING: Log image path
+            t.LogFileNamed(name=self.logger.name, prefix='Loading Image', enabled=self.debug),
             t.DefaultInitTransformsd(
                 keys=keys,
                 label_keys=roi_keys,
@@ -77,19 +79,19 @@ class TriALSSegTrainDataLoader(TriALSBaseDataLoader):
             ),
             # Make sure the masks are binary
             mt.AsDiscreted(keys=roi_keys, threshold=0.5),
-            # DEBUGGING: Log image shape and path after loading
-            LogImageShaped(name=self.logger.name, include_filename=True, prefix='Loaded Image', enabled=self.debug),
+            # DEBUGGING: Log image shape after loading
+            t.LogImageShaped(name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
             # Crop the non-empty part of the image
-            mt.Compose([
+            t.StaticCompose([
                 mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
                 # DEBUGGING: Log image shape after cropping the foreground
-                LogImageShaped(name=self.logger.name, prefix='Cropped Foreground Image', enabled=self.debug),
+                t.LogImageShaped(name=self.logger.name, prefix='Cropped Foreground Image', enabled=self.debug),
             ]),
             # Crop the ROI (Liver and its surrounding area) if provided
-            mt.Compose([
+            t.StaticCompose([
                 mt.CropForegroundd(keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True),
                 # DEBUGGING: Log image shape after cropping ROI
-                LogImageShaped(name=self.logger.name, prefix='Cropped ROI Image', enabled=self.debug),
+                t.LogImageShaped(name=self.logger.name, prefix='Cropped ROI Image', enabled=self.debug),
             ]) if self.cfg.preprocess.crop_roi else None,
             # Find positions having the criteria as foreground and background
             t.FgBgThresholdToIndicesd(
@@ -138,6 +140,8 @@ class TriALSSegEvalDataLoader(TriALSBaseDataLoader):
         keys = ['image'] + roi_keys
 
         transforms = [
+            # DEBUGGING: Log image path
+            t.LogFileNamed(name=self.logger.name, prefix='Loading Image', enabled=self.debug),
             t.DefaultInitTransformsd(
                 keys=keys,
                 label_keys=roi_keys,
@@ -151,8 +155,8 @@ class TriALSSegEvalDataLoader(TriALSBaseDataLoader):
             ),
             # Make sure the masks are binary
             mt.AsDiscreted(keys=roi_keys, threshold=0.5),
-            # DEBUGGING: Log image shape and path after loading
-            LogImageShaped(name=self.logger.name, include_filename=True, prefix='Loaded Image', enabled=self.debug),
+            # DEBUGGING: Log image shape after loading
+            t.LogImageShaped(name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
             # Crop the non-empty part of the image
             mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
             # Crop the ROI (Pancreas and its surrounding area) if provided

@@ -1,4 +1,5 @@
 from utils import Config
+from .pants.loader import PanTSSegTrainDataLoader, PanTSSegEvalDataLoader
 from .shenzhen.loader_dyn import ShenzhenClsEvalDataLoaderDyn, ShenzhenClsTrainDataLoaderDyn, \
     ShenzhenSegEvalDataLoaderDyn, ShenzhenSegTrainDataLoaderDyn
 from .shenzhen.loader import ShenzhenSegEvalDataLoader, ShenzhenSegTrainDataLoader
@@ -19,6 +20,8 @@ def get_train_loader(cfg, logger, seed, debug, **kwargs):
             return ShenzhenSegTrainDataLoader(cfg, logger, seed, debug, **kwargs)
     if cfg.dataset.name == "TriALS" and cfg.task == "Segmentation":
         return TriALSSegTrainDataLoader(cfg, logger, seed, debug, **kwargs)
+    if cfg.dataset.name == "PanTS" and cfg.task == "Segmentation":
+        return PanTSSegTrainDataLoader(cfg, logger, seed, debug, **kwargs)
     raise ValueError(f"Unsupported task: {cfg.task} or dataset: {cfg.dataset.name}. ")
 
 
@@ -35,4 +38,6 @@ def get_eval_loader(cfg, logger, debug, **kwargs):
             return ShenzhenSegEvalDataLoader(cfg, logger, debug, **kwargs)
     if cfg.dataset.name == "TriALS" and cfg.task == "Segmentation":
         return TriALSSegEvalDataLoader(cfg, logger, debug, **kwargs)
+    if cfg.dataset.name == "PanTS" and cfg.task == "Segmentation":
+        return PanTSSegEvalDataLoader(cfg, logger, debug, **kwargs)
     raise ValueError(f"Unsupported task: {cfg.task} or dataset: {cfg.dataset.name}. ")

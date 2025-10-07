@@ -8,8 +8,9 @@ from monai.data import MetaTensor
 from monai.utils import MetaKeys
 
 import data.transforms as t
+from data.augmentations import Augmentationsd
 from data.shenzhen.common import get_dataset_categories
-from data.shenzhen.transforms import MultiplyMaskByCatd, Augmentationsd, LogImageShaped
+from data.shenzhen.transforms import MultiplyMaskByCatd
 from data.loader import PartitionedDataLoader
 
 
@@ -65,18 +66,7 @@ class ShenzhenBaseDataLoader(PartitionedDataLoader, ABC):
                 "crop_roi": f'{crop_roi_dir}/{row["ExaminationNo"]}{crop_roi_postfix}.nii.gz' if crop_roi else None,
             }
             data.append(data_item)
-        self._log_category_stats(data, self.category_names, self.logger)
         return data
-
-    @classmethod
-    def _log_category_stats(cls, data_list, category_names, logger):
-        category_stats = {category: 0 for category in category_names["CLS"]}
-        for data_item in data_list:
-            category_stats[category_names["CLS"][data_item["category"]]] += 1
-        logger.info(f"Category Stats (" +
-                    ", ".join(f"{category}: {count}" for category, count in category_stats.items()) +
-                    ")")
-        return category_stats
 
     @classmethod
     def _add_default_mask(cls, data, missing_keys):
@@ -97,6 +87,8 @@ class ShenzhenSegEvalDataLoader(ShenzhenBaseDataLoader):
         roi_keys = ['mask'] + (['crop_roi'] if self.cfg.preprocess.crop_roi else [])
         keys = ['image'] + roi_keys
         transforms = [
+            # DEBUGGING: Log image path
+            t.LogFileNamed(name=self.logger.name, prefix='Loading Image', enabled=self.debug),
             t.DefaultInitTransformsd(
                 keys=keys,
                 label_keys=roi_keys,
@@ -109,8 +101,8 @@ class ShenzhenSegEvalDataLoader(ShenzhenBaseDataLoader):
                 zscore_normalize=self.cfg.preprocess.zscore_normalize,
                 log_stats=self.logger.name if self.debug else False
             ),
-            # DEBUGGING: Log image shape and path after loading
-            LogImageShaped(name=self.logger.name, include_filename=True, prefix='Loaded Image', enabled=self.debug),
+            # DEBUGGING: Log image shape after loading
+            t.LogImageShaped(name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
             # Crop the non-empty part of the image
             mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
             # Crop the ROI (Pancreas and its surrounding area) if provided
@@ -138,6 +130,8 @@ class ShenzhenSegTrainDataLoader(ShenzhenBaseDataLoader):
         keys = ['image'] + roi_keys
 
         transforms = [
+            # DEBUGGING: Log image path
+            t.LogFileNamed(name=self.logger.name, prefix='Loading Image', enabled=self.debug),
             t.DefaultInitTransformsd(
                 keys=keys,
                 label_keys=roi_keys,
@@ -150,19 +144,19 @@ class ShenzhenSegTrainDataLoader(ShenzhenBaseDataLoader):
                 zscore_normalize=self.cfg.preprocess.zscore_normalize,
                 # log_stats=logger.name if debug else False
             ),
-            # DEBUGGING: Log image shape and path after loading
-            LogImageShaped(name=self.logger.name, include_filename=True, prefix='Loaded Image', enabled=self.debug),
+            # DEBUGGING: Log image shape after loading
+            t.LogImageShaped(name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
             # Crop the non-empty part of the image
-            mt.Compose([
+            t.StaticCompose([
                 mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
                 # DEBUGGING: Log image shape after cropping the foreground
-                LogImageShaped(name=self.logger.name, prefix='Cropped Foreground Image', enabled=self.debug),
+                t.LogImageShaped(name=self.logger.name, prefix='Cropped Foreground Image', enabled=self.debug),
             ]),
             # Crop the ROI (Pancreas and its surrounding area) if provided
-            mt.Compose([
+            t.StaticCompose([
                 mt.CropForegroundd(keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True),
                 # DEBUGGING: Log image shape after cropping ROI
-                LogImageShaped(name=self.logger.name, prefix='Cropped ROI Image', enabled=self.debug),
+                t.LogImageShaped(name=self.logger.name, prefix='Cropped ROI Image', enabled=self.debug),
             ]) if self.cfg.preprocess.crop_roi else None,
             # Random patch sampling
             t.RandomPatchd(

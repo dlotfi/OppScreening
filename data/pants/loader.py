@@ -1,0 +1,244 @@
+import os
+from abc import ABC
+
+import pandas as pd
+import monai.transforms as mt
+
+import data.transforms as t
+from data.augmentations import Augmentationsd
+from data.loader import PartitionedDataLoader
+from utils import ensure_sequence
+
+
+class PanTSBaseDataLoader(PartitionedDataLoader, ABC):
+    """
+    Base class for data loaders for PanTS dataset (multi-label).
+    In this class and all its subclasses, the masks are assumed to be binary and aligned with the image.
+    """
+    def __init__(self, cfg, logger, seed, debug, keep_meta, split):
+        self.split = split
+        self.keep_meta = keep_meta
+        split_config = cfg.train if split == "TRAIN" else cfg.eval
+        self.num_crop_rois = len(cfg.preprocess.crop_roi_name) \
+            if isinstance(cfg.preprocess.crop_roi_name, list) \
+            else 1 if cfg.preprocess.crop_roi_name else 0
+        super().__init__(
+            cfg=cfg,
+            split_config=split_config,
+            seed=seed,
+            logger=logger,
+            shuffle=(split == "TRAIN"),
+            debug=debug
+        )
+
+    def _get_category_names(self):
+        return {
+            "CLS": ["Normal", "Pancreas Cancer"],
+            "SEG": self.cfg.dataset.roi_names,
+        }
+
+    def _read_data_list(self):
+        data_dir = self.cfg.dataset.data_dir
+        metadata_path = self.cfg.dataset.metadata_path
+        data_df = pd.read_csv(metadata_path)
+        crop_roi_name = self.cfg.preprocess.crop_roi_name
+        roi_names = self.cfg.dataset.roi_names
+
+        def split_prefix(row):
+            return ("Tr", "Te")[row["split"] == "TEST"]
+
+        data = []
+        for _, row in data_df.iterrows():
+            if self.split != row["split"]:
+                continue
+            image_path = f'{data_dir}/Image{split_prefix(row)}/{row["PanTS ID"]}/ct.nii.gz'
+            roi_path = [f'{data_dir}/Label{split_prefix(row)}/{row["PanTS ID"]}/segmentations/{roi_name}.nii.gz'
+                        for roi_name in roi_names]
+            crop_roi_path = [roi_path[roi_names.index(n)] for n in ensure_sequence(crop_roi_name)]
+            if len(crop_roi_path) == 0:
+                crop_roi_path = None
+            elif len(crop_roi_path) == 1:
+                crop_roi_path = crop_roi_path[0]
+            data_item = {
+                "image": image_path,
+                "mask": roi_path,
+                "crop_roi": crop_roi_path,
+                "category": row["tumor"],
+                "ct_phase": row["ct phase"]
+            }
+            data.append(data_item)
+        return data
+
+    def _format_stats_for_log(self, data_list):
+        stats = super()._format_stats_for_log(data_list)
+        phase_stats = {}
+        for data_item in data_list:
+            phase = data_item.get("ct_phase", "Unknown")
+            phase_stats[phase] = phase_stats.get(phase, 0) + 1
+        return stats + " | " + \
+            f"CT Phase Stats (" + \
+            ", ".join(f"{phase}: {count}" for phase, count in phase_stats.items()) + ")"
+
+
+class PanTSSegEvalDataLoader(PanTSBaseDataLoader):
+    def __init__(self, cfg, logger, debug=False, keep_meta=False, split="TEST"):
+        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=split)
+
+    def _get_transforms(self):
+        roi_keys = ['mask'] + (['crop_roi'] if self.num_crop_rois > 0 else [])
+        keys = ['image'] + roi_keys
+
+        transforms = [
+            # DEBUGGING: Log image path
+            t.LogFileNamed(name=self.logger.name, prefix='Loading Image', enabled=self.debug),
+            t.DefaultInitTransformsd(
+                keys=keys,
+                label_keys=roi_keys,
+                spacing=self.cfg.preprocess.spacing,
+                orientation=self.cfg.preprocess.orientation,
+                resample_labels_to_match_images=False,  # They should have the same spacings
+                image_only=not (self.debug or self.keep_meta),
+                intensity_range=self.cfg.preprocess.intensity_range,
+                zscore_normalize=self.cfg.preprocess.zscore_normalize,
+                log_stats=self.logger.name if self.debug else False
+            ),
+            # DEBUGGING: Log image shape after loading
+            t.LogImageShaped(name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
+            # Crop the non-empty part of the image
+            mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
+            # Crop the ROI (Pancreas and its surrounding area) if provided
+            t.StaticCompose([
+                # Merge (union) all crop_rois if multiple are provided
+                t.MergeChannelsd(keys="crop_roi", num_channels=self.num_crop_rois),
+                mt.CropForegroundd(keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True),
+            ]) if self.num_crop_rois > 0 else None,
+            t.RenameItemsd(mappings={'category': 'label'}),
+            # DEBUGGING: Save images and masks for debugging purposes
+            t.SafeSaveImaged(
+                keys=keys, output_dir=os.path.join(self.cfg.run_dir, "eval_saved_samples")
+            ) if self.debug else None,
+            t.DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not self.debug)
+        ]
+        return transforms
+
+
+class PanTSSegTrainDataLoader(PanTSBaseDataLoader):
+    def __init__(self, cfg, logger, seed, debug=False, split="TRAIN"):
+        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split=split)
+
+    def _get_transforms(self):
+        roi_keys = ['mask'] + (['crop_roi'] if self.num_crop_rois > 0 else [])
+        keys = ['image'] + roi_keys
+
+        transforms = [
+            # DEBUGGING: Log image path
+            t.LogFileNamed(name=self.logger.name, prefix='Loading Image', enabled=self.debug),
+            t.DefaultInitTransformsd(
+                keys=keys,
+                label_keys=roi_keys,
+                spacing=self.cfg.preprocess.spacing,
+                orientation=self.cfg.preprocess.orientation,
+                resample_labels_to_match_images=False,  # They should have the same spacings
+                image_only=not self.debug,
+                intensity_range=self.cfg.preprocess.intensity_range,
+                zscore_normalize=self.cfg.preprocess.zscore_normalize,
+                # log_stats=self.logger.name if self.debug else False
+            ),
+            # DEBUGGING: Log image shape after loading
+            t.LogImageShaped(name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
+            # Crop the non-empty part of the image
+            t.StaticCompose([
+                mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
+                # DEBUGGING: Log image shape after cropping the foreground
+                t.LogImageShaped(name=self.logger.name, prefix='Cropped Foreground Image', enabled=self.debug),
+            ]),
+            # Crop the ROI (Pancreas and its surrounding area) if provided
+            t.StaticCompose([
+                # Merge (union) all crop_rois if multiple are provided
+                t.MergeChannelsd(keys="crop_roi", num_channels=self.num_crop_rois),
+                mt.CropForegroundd(keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True),
+                # DEBUGGING: Log image shape after cropping ROI
+                t.LogImageShaped(name=self.logger.name, prefix='Cropped ROI Image', enabled=self.debug),
+            ]) if self.num_crop_rois > 0 else None,
+            # Random patch sampling
+            t.RandomPatchd(
+                keys=keys,
+                image_key='image',
+                mask_key='mask',
+                mask_key_index=self.cfg.train.patch_fg_class_index,
+                patch_size=self.cfg.train.patch_size,
+                patch_per_sample=self.cfg.train.patch_per_sample,
+                patch_fg_num=self.cfg.train.patch_fg_num
+            ),
+            # Apply augmentations
+            Augmentationsd(keys=keys),
+            t.RenameItemsd(mappings={'category': 'label'}),
+            # DEBUGGING: Save the images and masks for debugging purposes
+            t.SafeSaveImaged(
+                keys=keys, output_dir=os.path.join(self.cfg.run_dir, "train_saved_samples")
+            ) if self.debug else None,
+            t.DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not self.debug)
+        ]
+        return transforms
+
+
+def test_PanTSDataLoader():
+    from utils import setup_logger, TraceObjectsOnly
+    from monai.utils import WorkflowProfiler
+    import torch.multiprocessing as mp
+    mp.set_sharing_strategy('file_system')
+
+    # os.environ["MONAI_DEBUG"] = "True"
+    cfg = {
+        "run_dir": "runs",
+        "dataset": {
+            "data_dir": "datasets/Shenzhen_Hospital",
+            "metadata_path": "datasets/Shenzhen_Hospital/metadata4.csv",
+            "categories": ["Normal", "PDAC", "Cystadenoma", "PNET", "SPT", "IPMN"],
+            "roi_names": ["spleen", "kidney_right", "kidney_left", "gall_bladder", "esophagus", "liver", "stomach",
+                          "aorta", "postcava", "portal_vein_and_splenic_vein", "pancreas", "adrenal_gland_right",
+                          "adrenal_gland_left", "duodenum", "hepatic_vessel", "lung_right", "lung_left", "colon",
+                          "intestine", "rectum", "bladder", "prostate", "femur_left", "femur_right", "celiac_truck",
+                          "kidney_tumor", "liver_tumor", "pancreas_tumor", "hepatic_vessel_tumor", "lung_tumor",
+                          "colon_tumor", "kidney_cyst"]
+        },
+        "preprocess": {
+            "spacing": [1.25, 1.25, 1.25],
+            "orientation": "RAS",
+            "intensity_range": [-175, 250],
+            "zscore_normalize": False,
+            "crop_roi_name": "pancreas",
+            "crop_roi_margin": 50
+        },
+        "train": {
+            "binary_category": True,
+            "batch_size": 1,
+            "num_workers": 0,
+            "cache_rate": 0.0,
+            "patch_size": [64, 64, 64],
+            "patch_per_sample": 4,
+            "patch_fg_num": 2,
+            "patch_fg_class_index": 27
+        },
+        "eval": {
+            "binary_category": True,
+            "num_workers": 0,
+            "cache_rate": 0.0,
+        }
+    }
+
+    logger = setup_logger(name="TestShenzhenDataLoader", output="runs/loader_log.txt", debug=True)
+    train_loader = PanTSSegTrainDataLoader(cfg, logger, seed=0, debug=True)
+    eval_loader = PanTSSegEvalDataLoader(cfg, logger, debug=True)
+    print("Train data loader ....")
+    with WorkflowProfiler(TraceObjectsOnly(train_loader.transforms)) as wp:
+        for _ in train_loader:
+            print(wp.get_times_summary_pd().to_string())
+    print("Eval data loader ....")
+    with WorkflowProfiler(TraceObjectsOnly(eval_loader.transforms)) as wp:
+        for _ in eval_loader:
+            print(wp.get_times_summary_pd().to_string())
+
+
+if __name__ == "__main__":
+    test_PanTSDataLoader()
