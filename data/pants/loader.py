@@ -110,7 +110,9 @@ class PanTSSegEvalDataLoader(PanTSBaseDataLoader):
             t.StaticCompose([
                 # Merge (union) all crop_rois if multiple are provided
                 t.MergeChannelsd(keys="crop_roi", num_channels=self.num_crop_rois),
-                mt.CropForegroundd(keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True),
+                t.SafeCropForegroundd(
+                    keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0,
+                    min_size=self.cfg.preprocess.crop_roi_min_size or 0),
             ]) if self.num_crop_rois > 0 else None,
             t.RenameItemsd(mappings={'category': 'label'}),
             # DEBUGGING: Save images and masks for debugging purposes
@@ -156,7 +158,9 @@ class PanTSSegTrainDataLoader(PanTSBaseDataLoader):
             t.StaticCompose([
                 # Merge (union) all crop_rois if multiple are provided
                 t.MergeChannelsd(keys="crop_roi", num_channels=self.num_crop_rois),
-                mt.CropForegroundd(keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True),
+                t.SafeCropForegroundd(
+                    keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0,
+                    min_size=self.cfg.preprocess.crop_roi_min_size or 0),
                 # DEBUGGING: Log image shape after cropping ROI
                 t.LogImageShaped(name=self.logger.name, prefix='Cropped ROI Image', enabled=self.debug),
             ]) if self.num_crop_rois > 0 else None,

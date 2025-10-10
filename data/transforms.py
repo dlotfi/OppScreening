@@ -1,6 +1,5 @@
 import os
 import warnings
-from abc import abstractmethod
 from typing import Sequence, Optional, Callable, Mapping, Hashable
 
 import monai.transforms as mt
@@ -9,6 +8,8 @@ from monai.config import KeysCollection
 from monai.data import MetaTensor
 from monai.transforms.compose import execute_compose
 from monai.utils import ensure_tuple, ImageMetaKey, ensure_tuple_rep, convert_data_type, PostFix, GridSampleMode
+import numpy as np
+from monai.transforms.utils import compute_divisible_spatial_size
 
 from utils import is_main_process, get_filename_from_meta
 
@@ -131,16 +132,19 @@ class DefaultFinalTransformsd(StaticCompose):
 
 
 class RandomPatchd(mt.RandCropByPosNegLabeld):
-    def __init__(self,
-                 keys: KeysCollection,
-                 patch_size: Sequence[int] | int,
-                 patch_per_sample: int,
-                 patch_fg_num: int,
-                 image_key: str = None,
-                 mask_key: str = None,
-                 mask_key_index: int | None = None,
-                 fg_indices_key: str = None,
-                 bg_indices_key: str = None):
+    def __init__(
+            self,
+            keys: KeysCollection,
+            patch_size: Sequence[int] | int,
+            patch_per_sample: int,
+            patch_fg_num: int,
+            image_key: str = None,
+            mask_key: str = None,
+            mask_key_index: int | None = None,
+            fg_indices_key: str = None,
+            bg_indices_key: str = None,
+            pad_if_smaller: bool = False,
+        ):
         if mask_key is None:
             assert fg_indices_key is not None and bg_indices_key is not None, \
                 "fg_indices_key and bg_indices_key must be provided when mask_key is None"
@@ -149,6 +153,8 @@ class RandomPatchd(mt.RandCropByPosNegLabeld):
         self.mask_key = mask_key
         self.mask_key_index = mask_key_index
         self.temp_mask_key = "_temp_mask_for_cropping" if mask_key_index is not None else None
+        self.pad_if_smaller = pad_if_smaller
+        self.padder = mt.SpatialPad(spatial_size=patch_size)
 
         super().__init__(
             keys=keys,
@@ -159,7 +165,7 @@ class RandomPatchd(mt.RandCropByPosNegLabeld):
             pos=patch_fg_num,
             neg=patch_per_sample - patch_fg_num,
             num_samples=patch_per_sample,
-            allow_smaller=False,
+            allow_smaller=pad_if_smaller,
             image_key=image_key
         )
 
@@ -174,12 +180,74 @@ class RandomPatchd(mt.RandCropByPosNegLabeld):
         # Call the parent transform
         result = super().__call__(d, lazy)
 
-        # Clean up the temporary mask key
         for item in ensure_tuple(result):
+            # Clean up the temporary mask key
             if self.temp_mask_key in item:
                 del item[self.temp_mask_key]
+            # Pad if smaller
+            if self.pad_if_smaller:
+                for key in self.key_iterator(item):
+                    item[key] = self.padder(item[key])
 
         return result
+
+
+class SafeCropForegroundd(mt.CropForegroundd):
+    def __init__(
+            self,
+            keys: KeysCollection,
+            source_key: str,
+            margin: Sequence[int] | int = 0,
+            min_size: Sequence[int] | int = 0,
+    ):
+        super().__init__(
+            keys=keys,
+            source_key=source_key,
+            margin=margin,
+            allow_smaller=True,
+        )
+        self.min_size = min_size
+
+    def __call__(self, data: Mapping[Hashable, torch.Tensor], lazy: bool | None = None):
+        d = dict(data)
+
+        # 1) Compute initial bbox using MONAI's logic (includes k_divisible adjustment).
+        box_start, box_end = self.cropper.compute_bounding_box(img=d[self.source_key])
+        box_start = np.asarray(box_start, dtype=np.int64)
+        box_end = np.asarray(box_end, dtype=np.int64)
+
+        # 2) Enforce min_size by symmetrically expanding the bbox if needed.
+        curr_size = box_end - box_start
+        ndim = len(curr_size)
+        min_size_tuple = ensure_tuple_rep(self.min_size, ndim)
+        min_size_arr = np.asarray([max(0, int(s)) for s in min_size_tuple], dtype=np.int64)
+
+        # Target size must be at least min_size and divisible by k.
+        target_size = np.maximum(curr_size, min_size_arr)
+        target_size = np.asarray(
+            compute_divisible_spatial_size(target_size.tolist(), k=self.cropper.k_divisible),
+            dtype=np.int64,
+        )
+
+        if np.any(target_size > curr_size):
+            delta = target_size - curr_size
+            # Expand symmetrically around current box.
+            start_shift = np.floor_divide(delta, 2)
+            box_start = box_start - start_shift
+            box_end = box_start + target_size
+
+        # 3) Optionally record coordinates.
+        if self.start_coord_key is not None:
+            d[self.start_coord_key] = box_start  # type: ignore
+        if self.end_coord_key is not None:
+            d[self.end_coord_key] = box_end  # type: ignore
+
+        # 4) Crop/pad all target keys with the adjusted bbox.
+        lazy_ = self.lazy if lazy is None else lazy
+        for key, m in self.key_iterator(d, self.mode):
+            d[key] = self.cropper.crop_pad(img=d[key], box_start=box_start, box_end=box_end, mode=m, lazy=lazy_)
+
+        return d
 
 
 class SafeSaveImaged(StaticCompose):
