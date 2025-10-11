@@ -8,8 +8,8 @@ from utils import load_config, NameValuePair
 
 
 class SegMultiLabelEvaluator(SegEvaluator):
-    def __init__(self, cfg, debug: bool, output_results: bool, **kwargs):
-        super().__init__(cfg, debug, output_results, **kwargs)
+    def __init__(self, cfg, **kwargs):
+        super().__init__(cfg, **kwargs)
         self.post_pred_transform = AsDiscrete(threshold=self.cfg.eval.threshold)
 
     def get_main_metric_name_value(self, metrics_data) -> NameValuePair:
@@ -33,7 +33,8 @@ class SegMultiLabelEvaluator(SegEvaluator):
 
 def main(args):
     cfg = load_config(args.config_file, args.opts)
-    evaluator = SegMultiLabelEvaluator(cfg, args.debug, output_results=True, ckpt_path=args.ckpt_path)
+    evaluator = SegMultiLabelEvaluator(
+        cfg, debug=args.debug, output_results=True, ckpt_path=args.ckpt_path, no_progress=args.no_progress)
     evaluator.logger.log_params(cfg, args)
     evaluator.evaluate()
 

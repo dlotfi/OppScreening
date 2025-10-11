@@ -7,15 +7,14 @@ from utils import load_config
 
 
 class SegTrainer(ClsTrainer):
-    def __init__(self, cfg, debug, **kwargs):
-        super().__init__(cfg, debug, label_key='mask', **kwargs)
+    def __init__(self, cfg, **kwargs):
+        super().__init__(cfg, label_key='mask', **kwargs)
 
     @classmethod
-    def build_evaluator(cls, cfg, debug, logger, seed, device, model):
+    def build_evaluator(cls, cfg, logger, debug, **kwargs):
         eval_loader = cls.build_eval_loader(cfg, logger, debug)
         evaluator_class = SegMultiLabelEvaluator if cfg.eval.multi_label_segmentation else SegEvaluator
-        return evaluator_class(cfg, debug, output_results=False, logger=logger, seed=seed,
-                               device=device, eval_loader=eval_loader, model=model)
+        return evaluator_class(cfg, logger=logger, debug=debug, output_results=False, eval_loader=eval_loader, **kwargs)
 
     def get_train_batch_stats(self, batch_data):
         return DefaultTrainer.get_train_batch_stats(self, batch_data)
@@ -27,7 +26,7 @@ class SegTrainer(ClsTrainer):
 
 def main(args):
     cfg = load_config(args.config_file, args.opts)
-    trainer = SegTrainer(cfg, args.debug)
+    trainer = SegTrainer(cfg, debug=args.debug, no_progress=args.no_progress)
     trainer.logger.log_params(cfg, args)
     trainer.resume_or_load(ckpt_path=args.ckpt_path, resume=args.resume)
     trainer.train()

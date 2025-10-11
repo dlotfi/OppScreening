@@ -10,8 +10,8 @@ from utils import name_with_key_formatter, load_config
 
 
 class GANEvaluator(DefaultEvaluator):
-    def __init__(self, cfg, debug: bool, output_results: bool, **kwargs):
-        super().__init__(cfg, debug, output_results, **kwargs)
+    def __init__(self, cfg, **kwargs):
+        super().__init__(cfg, **kwargs)
         self.category_names = self.eval_loader.category_names
         self.num_classes = self.cfg.model.in_channels  # Number of input channels (e.g., segmentation masks)
         # Expand single-logit binary model to 2 classes internally
@@ -112,7 +112,8 @@ class GANEvaluator(DefaultEvaluator):
 
 def main(args):
     cfg = load_config(args.config_file, args.opts)
-    evaluator = GANEvaluator(cfg, args.debug, output_results=True, ckpt_path=args.ckpt_path)
+    evaluator = GANEvaluator(
+        cfg, debug=args.debug, output_results=True, ckpt_path=args.ckpt_path, no_progress=args.no_progress)
     evaluator.logger.log_params(cfg, args)
     evaluator.evaluate()
 

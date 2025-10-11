@@ -10,7 +10,7 @@ from data import get_train_loader, get_eval_loader
 from losses import build_loss
 from models import build_model, create_ddp_model
 from utils import get_torch_device, setup_logger, set_deterministic, average_stats, TensorboardWriter, NameValuePair, \
-    ensure_sequence, Config
+    ensure_sequence, Config, PBar
 from .checkpoint import CheckpointSaver
 from .evaluator import DefaultEvaluator
 from .optimizers import build_optimizer
@@ -18,13 +18,16 @@ from .schedulers import build_scheduler
 
 
 class DefaultTrainer:
-    def __init__(self, cfg, debug, **kwargs):
+    def __init__(self, cfg, **kwargs):
         self.cfg = Config(cfg)
-        self.debug = debug
         # Populate all the attributes with the provided kwargs
         for key, value in kwargs.items():
             setattr(self, key, value)
         # Initialize those not provided
+        if not hasattr(self, "debug"):
+            self.debug = False
+        if not hasattr(self, "no_progress"):
+            self.no_progress = False
         if not hasattr(self, "writer"):
             self.writer = self.build_writer(self.cfg)
         if not hasattr(self, "logger"):
@@ -52,7 +55,8 @@ class DefaultTrainer:
             self.lr_scheduler = self.build_scheduler(self.cfg, self.optimizer)
         if not hasattr(self, "evaluator"):
             self.evaluator = self.build_evaluator(
-                self.cfg, self.debug, self.logger, self.seed,  self.device, self.model)
+                self.cfg, logger=self.logger, debug=self.debug, seed=self.seed,
+                device=self.device, model=self.model, no_progress=self.no_progress)
         if not hasattr(self, "label_key"):
             self.label_key = 'label'
         self.start_epoch = 1
@@ -96,10 +100,9 @@ class DefaultTrainer:
         return build_scheduler(cfg.train.scheduler, optimizer, cfg.train.max_epochs)
 
     @classmethod
-    def build_evaluator(cls, cfg, debug, logger, seed, device, model):
+    def build_evaluator(cls, cfg, logger, debug, **kwargs):
         eval_loader = cls.build_eval_loader(cfg, logger, debug)
-        return DefaultEvaluator(cfg, debug, output_results=False, logger=logger, seed=seed,
-                                device=device, eval_loader=eval_loader, model=model)
+        return DefaultEvaluator(cfg, logger=logger, debug=debug, output_results=False, eval_loader=eval_loader, **kwargs)
 
     def resume_or_load(
             self,
@@ -202,51 +205,63 @@ class DefaultTrainer:
     def step_scheduler(self, epoch):
         self.lr_scheduler.step()
 
+    def _log_train(self, stats_list, epoch, step=None):
+        stats_str = self.format_stats_for_log(stats_list)
+        self.logger.info(
+            f"Train [{epoch}/{self.cfg.train.max_epochs}] " +
+            (f"Step [{step}/{len(self.train_loader)}] " if step is not None else "") +
+            stats_str
+        )
+        current_step = ((epoch - 1) * len(self.train_loader) + step) if step is not None else epoch
+        for k, v in self.get_stats_to_write(stats_list):
+            self.writer.add_scalar(f"train/{k}", v, current_step)
+
+    def _log_validation(self, metrics_data, epoch, val_total_time):
+        metrics_str = "\n".join(m.format_for_log(metrics_data[m.name]) for m in self.evaluator.metrics)
+        self.logger.info(
+            f"Validation [{epoch}/{self.cfg.train.max_epochs}] " +
+            f"Validation-Time {val_total_time:.3f}\n" +
+            metrics_str
+        )
+        for m in self.evaluator.metrics:
+            for k, v in m.get_values_to_write(metrics_data[m.name]):
+                self.writer.add_scalar(f"valid/{k}", v, epoch)
+
     def train(self):
         self.logger.info(f"Start Training ...")
+
         # ---------------- training loop -----------------
-        stats_list = []
         log_per_epoch = self.cfg.train.log_freq is None
-        log_freq = self.cfg.train.log_freq if not log_per_epoch else len(self.train_loader)
         for epoch in range(self.start_epoch, self.cfg.train.max_epochs + 1):
             start_time_epoch = time.time()
             start_data = time.time()
-            for step, batch_data in enumerate(self.train_loader, start=1):
+            step = 1
+            stats_list = []
+            for batch_data in PBar(
+                self.train_loader,
+                desc=f"Train [{epoch}/{self.cfg.train.max_epochs}]",
+                suppressed=self.no_progress or not log_per_epoch
+            ):
                 num_samples = batch_data['image'].size(0)
                 data_time = time.time() - start_data
                 loss, train_batch_stats = self.train_batch(batch_data)
-                stats_list.append(({
-                    "data_time": data_time,
-                    "loss": loss,
-                    **train_batch_stats
-                }, num_samples))
+                train_batch_stats.update({"data_time": data_time, "loss": loss})
+                stats_list.append((train_batch_stats, num_samples))
                 # ------------- logging train status ------------
-                if step % log_freq == 0:
-                    stats_str = self.format_stats_for_log(stats_list)
-                    self.logger.info(
-                        f"Train [{epoch}/{self.cfg.train.max_epochs}] " +
-                        (f"Step [{step}/{len(self.train_loader)}] " if not log_per_epoch else "") +
-                        stats_str
-                    )
-                    current_step = ((epoch - 1) * len(self.train_loader) + step) if not log_per_epoch else epoch
-                    for k, v in self.get_stats_to_write(stats_list):
-                        self.writer.add_scalar(f"train/{k}", v, current_step)
+                if not log_per_epoch and step % self.cfg.train.log_freq == 0:
+                    self._log_train(stats_list, epoch, step)
                     stats_list = []
                 start_data = time.time()
+                step += 1
+            if log_per_epoch:
+                self._log_train(stats_list, epoch)
             self.step_scheduler(epoch)
+
             # -------------- validating model ---------------
             metrics_data, val_total_time = self.evaluator.evaluate()
-            # --------- logging validation result ----------
-            metrics_str = "\n".join(m.format_for_log(metrics_data[m.name]) for m in self.evaluator.metrics)
-            self.logger.info(
-                f"Validation [{epoch}/{self.cfg.train.max_epochs}] " +
-                f"Validation-Time {val_total_time:.3f}\n" +
-                metrics_str
-            )
-            for m in self.evaluator.metrics:
-                for k, v in m.get_values_to_write(metrics_data[m.name]):
-                    self.writer.add_scalar(f"valid/{k}", v, epoch)
+            self._log_validation(metrics_data, epoch, val_total_time)
 
+            # -------------- saving checkpoints -------------
             main_metric = self.evaluator.get_main_metric_name_value(metrics_data)
             if main_metric.name != self.best_metric.name and self.best_epoch != -1:
                 self.best_metric = NameValuePair(main_metric.name, float('-inf'))
@@ -259,12 +274,10 @@ class DefaultTrainer:
                 self.best_metric = main_metric
                 self.best_epoch = epoch
                 self.save_checkpoint(epoch, metrics_data, "best")
-
             self.save_checkpoint(epoch, metrics_data, "final")
 
             self.logger.info(
                 f"End of Epoch {epoch}, Total-Time (Train + Val): '{time.time() - start_time_epoch:.2f}' "
                 f"Best {self.best_metric.name} {self.best_metric.value:.4f} @ epoch '{self.best_epoch}'."
             )
-
             self.logger.info("-" * 40)

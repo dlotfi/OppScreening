@@ -7,7 +7,7 @@ import torch
 from monai.data import dense_patch_slices
 from monai.utils import set_determinism, ImageMetaKey
 
-from .comm import get_rank
+from .comm import get_rank, is_main_process
 
 
 def average_stats(stats_list: Sequence[Tuple[Dict, int]]) -> Dict:
@@ -192,3 +192,62 @@ def name_with_key_formatter(metadict: dict, *args):
 class NameValuePair:
     name: str
     value: Any
+
+
+class PBar:
+    """
+    Wrapper around tqdm progress bar that:
+    - Can wrap an iterable and be used directly in a for-loop (like tqdm).
+    - Is a no-op on non-main processes, when tqdm is unavailable, or when suppressed.
+    - Exposes update and close methods.
+    - Can be used as a context manager to auto-close on exit.
+    """
+    def __init__(self, iterable=None, total: int | None = None, desc: str = "", leave: bool = False, suppressed: bool = False):
+        self._iterable = iterable
+        self._pbar = None
+        if not is_main_process() or suppressed:
+            return
+        try:
+            from tqdm.auto import tqdm
+            if iterable is not None:
+                # tqdm will auto-update per iteration
+                self._pbar = tqdm(iterable, total=total, desc=desc, leave=leave)
+            else:
+                self._pbar = tqdm(total=total, desc=desc, leave=leave)
+        except Exception:
+            self._pbar = None
+
+    def __iter__(self):
+        # If tqdm wrapped an iterable, delegate to it
+        if self._pbar is not None and self._iterable is not None:
+            return iter(self._pbar)
+        # If no tqdm but we have an iterable, just yield it as-is (no progress shown)
+        if self._iterable is not None:
+            return iter(self._iterable)
+        # No iterable provided; return an empty iterator to avoid crashes
+        return iter(())
+
+    def update(self, n: int = 1):
+        if self._pbar is not None:
+            try:
+                self._pbar.update(n)
+            except Exception:
+                pass
+        return self
+
+    def close(self):
+        if self._pbar is not None:
+            try:
+                self._pbar.close()
+            except Exception as ex:
+                pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+        return False
+
+    def __bool__(self):
+        return self._pbar is not None

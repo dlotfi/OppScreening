@@ -14,10 +14,9 @@ class ClsTrainer(DefaultTrainer):
         return get_eval_loader(cfg, logger, debug, split=cfg.eval.split)
 
     @classmethod
-    def build_evaluator(cls, cfg, debug, logger, seed, device, model):
+    def build_evaluator(cls, cfg, logger, debug, **kwargs):
         eval_loader = cls.build_eval_loader(cfg, logger, debug)
-        return ClsEvaluator(cfg, debug, output_results=False, logger=logger, seed=seed,
-                            device=device, eval_loader=eval_loader, model=model)
+        return ClsEvaluator(cfg, logger=logger, debug=debug, output_results=False, eval_loader=eval_loader, **kwargs)
 
     def get_train_batch_stats(self, batch_data):
         batch_stats = super().get_train_batch_stats(batch_data)
@@ -41,7 +40,7 @@ class ClsTrainer(DefaultTrainer):
 
 def main(args):
     cfg = load_config(args.config_file, args.opts)
-    trainer = ClsTrainer(cfg, args.debug)
+    trainer = ClsTrainer(cfg, debug=args.debug, no_progress=args.no_progress)
     trainer.logger.log_params(cfg, args)
     trainer.resume_or_load(ckpt_path=args.ckpt_path, resume=args.resume)
     trainer.train()

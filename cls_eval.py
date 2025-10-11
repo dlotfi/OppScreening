@@ -14,8 +14,8 @@ from utils import sliding_patch_inference, get_filename_from_meta, name_with_key
 
 
 class ClsEvaluator(DefaultEvaluator):
-    def __init__(self, cfg, debug: bool, output_results: bool, **kwargs):
-        super().__init__(cfg, debug, output_results, **kwargs)
+    def __init__(self, cfg, **kwargs):
+        super().__init__(cfg, **kwargs)
         self.prob_aggregator = ProbabilityAggregator(cfg.eval.prob_aggregator)
         self.category_names = self.eval_loader.category_names
         self.num_classes = self.cfg.model.num_classes
@@ -167,7 +167,8 @@ class ClsEvaluator(DefaultEvaluator):
 
 def main(args):
     cfg = load_config(args.config_file, args.opts)
-    evaluator = ClsEvaluator(cfg, args.debug, output_results=True, ckpt_path=args.ckpt_path)
+    evaluator = ClsEvaluator(
+        cfg, debug=args.debug, output_results=True, ckpt_path=args.ckpt_path, no_progress=args.no_progress)
     evaluator.logger.log_params(cfg, args)
     evaluator.evaluate()
 

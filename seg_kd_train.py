@@ -13,8 +13,8 @@ from utils import average_stats, load_config
 
 
 class SegKDTrainer(SegTrainer):
-    def __init__(self, cfg, debug, **kwargs):
-        super().__init__(cfg, debug, **kwargs)
+    def __init__(self, cfg, **kwargs):
+        super().__init__(cfg, **kwargs)
         self.teacher_model = self.build_teacher_model(cfg).to(self.device)
         self.kd_criterion = build_loss(cfg.train.kd_loss, cfg.deterministic_algorithms)
         # Load teacher model weights
@@ -92,7 +92,7 @@ class SegKDTrainer(SegTrainer):
 
 def main(args):
     cfg = load_config(args.config_file, args.opts)
-    trainer = SegKDTrainer(cfg, args.debug)
+    trainer = SegKDTrainer(cfg, debug=args.debug, no_progress=args.no_progress)
     trainer.logger.log_params(cfg, args)
     trainer.resume_or_load(ckpt_path=args.ckpt_path, resume=args.resume)
     trainer.train()

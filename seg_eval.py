@@ -15,8 +15,8 @@ import pandas as pd
 
 
 class SegEvaluator(DefaultEvaluator):
-    def __init__(self, cfg, debug: bool, output_results: bool, **kwargs):
-        super().__init__(cfg, debug, output_results, **kwargs)
+    def __init__(self, cfg, **kwargs):
+        super().__init__(cfg, **kwargs)
         self.prob_aggregator = ProbabilityAggregator(cfg.eval.prob_aggregator)
         self.category_names = self.eval_loader.category_names
         self.num_classes = self.cfg.model.num_classes
@@ -177,7 +177,8 @@ class SegEvaluator(DefaultEvaluator):
 
 def main(args):
     cfg = load_config(args.config_file, args.opts)
-    evaluator = SegEvaluator(cfg, args.debug, output_results=True, ckpt_path=args.ckpt_path)
+    evaluator = SegEvaluator(
+        cfg, debug=args.debug, output_results=True, ckpt_path=args.ckpt_path, no_progress=args.no_progress)
     evaluator.logger.log_params(cfg, args)
     evaluator.evaluate()
 

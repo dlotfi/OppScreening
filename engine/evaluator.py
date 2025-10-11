@@ -9,19 +9,23 @@ from data import get_eval_loader
 from models import build_model, create_ddp_model
 from losses import build_loss
 from metrics import MetricBase, CumulativeMetricWrapper
-from utils import get_torch_device, setup_logger, set_deterministic, NameValuePair, Config
+from utils import get_torch_device, setup_logger, set_deterministic, NameValuePair, Config, PBar
 from .checkpoint import CheckpointSaver
 
 
 class DefaultEvaluator:
-    def __init__(self, cfg, debug: bool, output_results: bool, **kwargs):
+    def __init__(self, cfg, **kwargs):
         self.cfg = Config(cfg)
-        self.debug = debug
-        self.output_results = output_results
         # Populate all the attributes with the provided kwargs
         for key, value in kwargs.items():
             setattr(self, key, value)
         # Initialize those not provided
+        if not hasattr(self, "debug"):
+            self.debug = False
+        if not hasattr(self, "output_results"):
+            self.output_results = False
+        if not hasattr(self, "no_progress"):
+            self.no_progress = False
         if not hasattr(self, "logger"):
             self.logger = self.build_logger(self.cfg)
         if not hasattr(self, "seed"):
@@ -90,7 +94,7 @@ class DefaultEvaluator:
         self.logger.info(f"Start Evaluation ...")
         self.model.eval()
         start = time.time()
-        for batch_data in self.eval_loader:
+        for batch_data in PBar(self.eval_loader, desc="Evaluate", suppressed=self.no_progress):
             self.evaluate_batch(batch_data)
         metrics_data = {}
         for metric in self.metrics:

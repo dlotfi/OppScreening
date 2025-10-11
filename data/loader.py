@@ -7,7 +7,7 @@ import pandas as pd
 from monai.data import Dataset, CacheDataset, DataLoader, partition_dataset
 
 import data.transforms as t
-from utils import get_rank, get_world_size, Config
+from utils import get_rank, get_world_size, Config, is_main_process
 
 
 class PartitionedDataLoader(DataLoader, ABC):
@@ -44,6 +44,7 @@ class PartitionedDataLoader(DataLoader, ABC):
                 transform=compose_transform,
                 cache_rate=split_config.cache_rate,
                 num_workers=cache_num_workers,
+                progress=is_main_process()
             )
         else:
             dataset = Dataset(data_partition, transform=compose_transform)

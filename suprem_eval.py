@@ -9,8 +9,8 @@ from utils import load_config
 
 
 class SuPreMEvaluator(SegMultiLabelEvaluator):
-    def __init__(self, cfg, debug: bool, output_results: bool, **kwargs):
-        super().__init__(cfg, debug, output_results, **kwargs)
+    def __init__(self, cfg, **kwargs):
+        super().__init__(cfg, **kwargs)
         self.num_instances = cfg.eval.num_instances or 1
         self.instance_area_least = cfg.eval.instance_area_least or 100
         # self.post_pred_transform = mt.Compose([
@@ -59,7 +59,8 @@ class SuPreMEvaluator(SegMultiLabelEvaluator):
 
 def main(args):
     cfg = load_config(args.config_file, args.opts)
-    evaluator = SuPreMEvaluator(cfg, args.debug, output_results=True, ckpt_path=args.ckpt_path)
+    evaluator = SuPreMEvaluator(
+        cfg, debug=args.debug, output_results=True, ckpt_path=args.ckpt_path, no_progress=args.no_progress)
     evaluator.logger.log_params(cfg, args)
     evaluator.evaluate()
 
