@@ -4,9 +4,10 @@ from typing import List
 
 import monai.transforms as mt
 import pandas as pd
-from monai.data import Dataset, CacheDataset, DataLoader, partition_dataset
+from monai.data import Dataset, CacheDataset, DataLoader, partition_dataset, PersistentDataset, SmartCacheDataset
 
 import data.transforms as t
+from data.persist import CompressedPersistentDataset
 from utils import get_rank, get_world_size, Config, is_main_process
 
 
@@ -34,18 +35,70 @@ class PartitionedDataLoader(DataLoader, ABC):
             # log_stats=logger.name if debug else False,
             lazy=False  # make sure transforms are not applied lazily, as it causes issues
         )
-        if split_config.cache_rate:
-            cache_num_workers = split_config.cache_num_workers or split_config.num_workers
-            logger.info(f"{self.__class__.__name__}:  "
-                        f"Caching dataset (rate={split_config.cache_rate:.1f}, "
-                        f"num_workers={cache_num_workers}) ...")
-            dataset = CacheDataset(
-                data_partition,
-                transform=compose_transform,
-                cache_rate=split_config.cache_rate,
-                num_workers=cache_num_workers,
-                progress=is_main_process()
-            )
+        if split_config.cache_data:
+            if isinstance(split_config.cache_data, float):
+                cache_rate = split_config.cache_data
+                cache_num_workers = split_config.num_workers
+                smart_cache_num = None
+            else:
+                cache_rate = split_config.cache_data.rate
+                cache_num_workers = split_config.cache_data.num_workers or split_config.num_workers
+                smart_cache_num = split_config.cache_data.smart_cache_num
+                replace_rate = split_config.cache_data.replace_rate or 0.1
+                num_init_workers = cache_num_workers // 2
+                num_replace_workers = cache_num_workers - num_init_workers
+            if not smart_cache_num:
+                logger.info(f"{self.__class__.__name__}:  "
+                            f"Caching dataset (rate={cache_rate}, num_workers={cache_num_workers}) ...")
+                dataset = CacheDataset(
+                    data_partition,
+                    transform=compose_transform,
+                    cache_rate=cache_rate,
+                    num_workers=cache_num_workers,
+                    progress=is_main_process()
+                )
+            else:
+                logger.info(f"{self.__class__.__name__}:  "
+                            f"Smart Caching dataset (rate={cache_rate}, "
+                            f"cache_num={smart_cache_num}, replace_rate={replace_rate}, "
+                            f"num_init_workers={num_init_workers}, "
+                            f"num_replace_workers={num_replace_workers}) ...")
+                dataset = SmartCacheDataset(
+                    data_partition,
+                    transform=compose_transform,
+                    cache_rate=cache_rate,
+                    cache_num=smart_cache_num,
+                    replace_rate=replace_rate,
+                    num_init_workers=num_init_workers,
+                    num_replace_workers=num_replace_workers,
+                    seed=seed,
+                    shuffle=shuffle,
+                    progress=is_main_process(),
+                )
+        elif split_config.persist_data:
+            if isinstance(split_config.persist_data, str):
+                cache_dir = os.path.join(cfg.dataset.data_dir, split_config.persist_data)
+                compress_level = 0
+            else:
+                cache_dir = os.path.join(cfg.dataset.data_dir, split_config.persist_data.dir)
+                compress_level = split_config.persist_data.compress_level
+            if not compress_level:
+                logger.info(f"{self.__class__.__name__}:  "
+                            f"Persistent dataset (dir='{cache_dir}')")
+                dataset = PersistentDataset(
+                    data_partition,
+                    transform=compose_transform,
+                    cache_dir=cache_dir
+                )
+            else:
+                logger.info(f"{self.__class__.__name__}:  "
+                            f"Persistent dataset (dir='{cache_dir}', compress_level={compress_level})")
+                dataset = CompressedPersistentDataset(
+                    data_partition,
+                    transform=compose_transform,
+                    cache_dir=cache_dir,
+                    compression_level=compress_level
+                )
         else:
             dataset = Dataset(data_partition, transform=compose_transform)
         logger.info(f"{self.__class__.__name__}:  "

@@ -34,8 +34,8 @@ class GANTrainer(DefaultTrainer):
         self.generator = self.model  # Alias for clarity
 
     @classmethod
-    def build_evaluator(cls, cfg, logger, debug, **kwargs):
-        eval_loader = cls.build_eval_loader(cfg, logger, debug)
+    def build_evaluator(cls, cfg, logger, device, debug, **kwargs):
+        eval_loader = cls.build_eval_loader(cfg, logger, device, debug)
         return GANEvaluator(cfg, logger=logger, debug=debug, output_results=False, eval_loader=eval_loader, **kwargs)
 
     def get_train_batch_stats(self, batch_data):

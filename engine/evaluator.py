@@ -35,7 +35,7 @@ class DefaultEvaluator:
             self.device = get_torch_device()
         if not hasattr(self, "eval_loader"):
             self.eval_loader = self.build_eval_loader(
-                self.cfg, self.logger, self.debug)
+                self.cfg, self.logger, self.device, self.debug)
         if not hasattr(self, "model"):
             self.model = self.build_model(self.cfg).to(self.device)
             self.model = create_ddp_model(self.model)
@@ -57,8 +57,8 @@ class DefaultEvaluator:
         return CheckpointSaver(cfg, logger)
 
     @classmethod
-    def build_eval_loader(cls, cfg, logger, debug):
-        return get_eval_loader(cfg, logger, debug)
+    def build_eval_loader(cls, cfg, logger, device, debug):
+        return get_eval_loader(cfg, logger, device, debug)
 
     @classmethod
     def build_model(cls, cfg):

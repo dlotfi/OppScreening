@@ -23,8 +23,8 @@ class ClsEvaluator(DefaultEvaluator):
             f"Number of classes ({self.num_classes}) does not match number of categories ({len(self.category_names['CLS'])})"
 
     @classmethod
-    def build_eval_loader(cls, cfg, logger, debug):
-        return get_eval_loader(cfg, logger, debug, split=cfg.eval.split, keep_meta=True)
+    def build_eval_loader(cls, cfg, logger, device, debug):
+        return get_eval_loader(cfg, logger, device, debug, split=cfg.eval.split, keep_meta=True)
 
     @classmethod
     def build_metrics(cls, cfg, category_names):

@@ -67,7 +67,7 @@
         "max_epochs": 100,
         "batch_size": 8,
         "num_workers": 8,
-        "cache_rate": 1.0,
+        "cache_data": 1.0,
         "patch_size": [64, 64, 64],
         "patch_per_sample": 4,
         "patch_fg_num": 2,
@@ -76,8 +76,7 @@
     "eval": {
         "split": "TEST",
         "num_workers": 1,
-        "cache_rate": 1.0,
-        "cache_num_workers": 8,
+        "cache_data": {"rate": 1.0, "num_workers": 8},
         "sw_patch_size": [64, 64, 64],
         "sw_batch_size": 16,
         "sw_overlap": 0.25

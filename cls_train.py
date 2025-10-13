@@ -10,12 +10,12 @@ from utils import load_config, average_stats
 class ClsTrainer(DefaultTrainer):
 
     @classmethod
-    def build_eval_loader(cls, cfg, logger, debug):
-        return get_eval_loader(cfg, logger, debug, split=cfg.eval.split)
+    def build_eval_loader(cls, cfg, logger, device, debug):
+        return get_eval_loader(cfg, logger, device, debug, split=cfg.eval.split)
 
     @classmethod
-    def build_evaluator(cls, cfg, logger, debug, **kwargs):
-        eval_loader = cls.build_eval_loader(cfg, logger, debug)
+    def build_evaluator(cls, cfg, logger, device, debug, **kwargs):
+        eval_loader = cls.build_eval_loader(cfg, logger, device, debug)
         return ClsEvaluator(cfg, logger=logger, debug=debug, output_results=False, eval_loader=eval_loader, **kwargs)
 
     def get_train_batch_stats(self, batch_data):

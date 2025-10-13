@@ -43,7 +43,7 @@ class DefaultTrainer:
             self.scaler = torch.amp.GradScaler(self.device.type)
         if not hasattr(self, "train_loader"):
             self.train_loader = self.build_train_loader(
-                self.cfg, self.logger, self.seed, self.debug)
+                self.cfg, self.logger, self.seed, self.device, self.debug)
         if not hasattr(self, "model"):
             self.model = self.build_model(self.cfg).to(self.device)
             self.model = create_ddp_model(self.model)
@@ -76,12 +76,12 @@ class DefaultTrainer:
         return CheckpointSaver(cfg, logger)
 
     @classmethod
-    def build_train_loader(cls, cfg, logger, seed, debug):
-        return get_train_loader(cfg, logger, seed, debug)
+    def build_train_loader(cls, cfg, logger, seed, device, debug):
+        return get_train_loader(cfg, logger, seed, device, debug)
 
     @classmethod
-    def build_eval_loader(cls, cfg, logger, debug):
-        return get_eval_loader(cfg, logger, debug)
+    def build_eval_loader(cls, cfg, logger, device, debug):
+        return get_eval_loader(cfg, logger, device, debug)
 
     @classmethod
     def build_model(cls, cfg):
@@ -100,8 +100,8 @@ class DefaultTrainer:
         return build_scheduler(cfg.train.scheduler, optimizer, cfg.train.max_epochs)
 
     @classmethod
-    def build_evaluator(cls, cfg, logger, debug, **kwargs):
-        eval_loader = cls.build_eval_loader(cfg, logger, debug)
+    def build_evaluator(cls, cfg, logger, device, debug, **kwargs):
+        eval_loader = cls.build_eval_loader(cfg, logger, device, debug)
         return DefaultEvaluator(cfg, logger=logger, debug=debug, output_results=False, eval_loader=eval_loader, **kwargs)
 
     def resume_or_load(

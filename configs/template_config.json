@@ -44,7 +44,7 @@
         "log_freq": null,  // If null, logs will be printed every epoch, otherwise every log_freq iterations
         "batch_size": 8,  // This size will be partitioned among the GPUs (each will get batch_size // world_size)
         "num_workers": 8,
-        "cache_rate": 1.0,
+        "cache_data": 1.0,
         "patch_size": [96, 96, 96],
         "patch_fg_threshold": 0.05,
         "patch_per_sample": 8,  // The final batch will have (batch_size_per_gpu * patch_per_sample) samples
@@ -58,8 +58,7 @@
         "split": "VAL", // "VAL", "TEST"
         "batch_size": null,  // If null, batch_size will be the same as world_size (if the size of samples are different, batch_size should be always set to wolrd_size)
         "num_workers": 1,  // As it usually doesn't have random trafnsforms, no need to multiple workers if fully cached
-        "cache_rate": 1.0,
-        "cache_num_workers": 8,
+        "cache_data": {"rate": 1.0, "num_workers": 8},
         "sw_patch_size": [96, 96, 96],
         "sw_patch_fg_threshold": 0.05,
         "sw_batch_size": 64,  // The final batch feeding to the model during inference will have (batch_size_per_gpu * sw_batch_size) samples

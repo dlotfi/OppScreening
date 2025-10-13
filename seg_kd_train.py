@@ -22,11 +22,11 @@ class SegKDTrainer(SegTrainer):
         self.teacher_model.eval()
 
     @classmethod
-    def build_train_loader(cls, cfg, logger, seed, debug):
+    def build_train_loader(cls, cfg, logger, seed, device, debug):
         kd_cfg = deepcopy(cfg)
         kd_cfg.dataset.ct_dir = cfg.teacher.ct_dir
         kd_cfg.dataset.image_postfix = cfg.teacher.image_postfix
-        return get_train_loader(kd_cfg, logger, seed, debug)
+        return get_train_loader(kd_cfg, logger, seed, device, debug)
 
     @classmethod
     def build_teacher_model(cls, cfg):
