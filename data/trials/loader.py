@@ -5,6 +5,7 @@ import pandas as pd
 import monai.transforms as mt
 
 import data.transforms as t
+import data.shenzhen.transforms as st
 from data.augmentations import Augmentationsd
 from data.loader import PartitionedDataLoader
 
@@ -60,15 +61,16 @@ class TriALSSegTrainDataLoader(TriALSBaseDataLoader):
         super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split=split)
 
     def _get_transforms(self):
-        roi_keys = ['mask'] + (['crop_roi'] if self.cfg.preprocess.crop_roi else [])
-        keys = ['image'] + roi_keys
+        image_key = ['image']
+        mask_key = ['mask']
+        crop_roi_key = ['crop_roi'] if self.cfg.preprocess.crop_roi else []
 
         transforms = [
             # DEBUGGING: Log image path
-            t.LogFileNamed(name=self.logger.name, prefix='Loading Image', enabled=self.debug),
+            t.LogFileNamed(keys=image_key, name=self.logger.name, prefix='Loading Image', enabled=self.debug),
             t.DefaultInitTransformsd(
-                keys=keys,
-                label_keys=roi_keys,
+                keys=image_key + mask_key + crop_roi_key,
+                label_keys=mask_key + crop_roi_key,
                 spacing=self.cfg.preprocess.spacing,
                 orientation=self.cfg.preprocess.orientation,
                 resample_labels_to_match_images=False,  # They should have the same spacings
@@ -78,41 +80,45 @@ class TriALSSegTrainDataLoader(TriALSBaseDataLoader):
                 # log_stats=logger.name if debug else False
             ),
             # Make sure the masks are binary
-            mt.AsDiscreted(keys=roi_keys, threshold=0.5),
+            mt.AsDiscreted(keys=mask_key + crop_roi_key, threshold=0.5),
             # DEBUGGING: Log image shape after loading
-            t.LogImageShaped(name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
+            t.LogShaped(keys=image_key, name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
             # Crop the non-empty part of the image
             t.StaticCompose([
-                mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
+                mt.CropForegroundd(keys=image_key + mask_key + crop_roi_key, source_key=image_key[0], allow_smaller=True),
                 # DEBUGGING: Log image shape after cropping the foreground
-                t.LogImageShaped(name=self.logger.name, prefix='Cropped Foreground Image', enabled=self.debug),
+                t.LogShaped(keys=image_key, name=self.logger.name, prefix='Cropped Foreground Image', enabled=self.debug),
             ]),
             # Crop the ROI (Liver and its surrounding area) if provided
             t.StaticCompose([
-                mt.CropForegroundd(keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True),
+                mt.CropForegroundd(keys=image_key + mask_key, source_key=crop_roi_key[0],
+                                   margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True),
+                mt.DeleteItemsd(keys=crop_roi_key), # Memory cleanup
                 # DEBUGGING: Log image shape after cropping ROI
-                t.LogImageShaped(name=self.logger.name, prefix='Cropped ROI Image', enabled=self.debug),
+                t.LogShaped(keys=image_key, name=self.logger.name, prefix='Cropped ROI Image', enabled=self.debug),
             ]) if self.cfg.preprocess.crop_roi else None,
             # Find positions having the criteria as foreground and background
-            t.FgBgThresholdToIndicesd(
-                keys='mask',
-                image_key='image',
-                fg_postfix='_fg_indices',
-                bg_postfix='_bg_indices',
-                crop_size=self.cfg.train.patch_size,
-                fg_threshold=self.cfg.train.patch_fg_threshold,
-                bg_threshold=0.0
-            ),
-            # DEBUGGING: Log the foreground and background indices shapes
-            mt.DataStatsd(
-                keys=['mask_fg_indices', 'mask_bg_indices'], name=self.logger.name,
-                prefix=['Foreground Indices', 'Background Indices'],
-                data_type=False, data_shape=True, value_range=False, data_value=False
-            ) if self.debug else None,
+            t.StaticCompose([
+                st.FgBgThresholdToIndicesd(
+                    keys=mask_key[0],
+                    # image_key=image_key[0],
+                    fg_postfix='_fg_indices',
+                    bg_postfix='_bg_indices',
+                    crop_size=self.cfg.train.patch_size,
+                    fg_threshold=self.cfg.train.patch_fg_threshold,
+                    bg_threshold=0.0
+                ),
+                # DEBUGGING: Log the foreground and background indices shapes
+                t.LogShaped(
+                    keys=['mask_fg_indices', 'mask_bg_indices'], name=self.logger.name,
+                    prefix=['Foreground Indices', 'Background Indices'], include_filename=False,
+                    enabled=self.debug
+                )
+            ]),
             # Random patch sampling
             t.RandomPatchd(
-                keys=keys,
-                image_key='image',
+                keys=image_key + mask_key,
+                # image_key='image',
                 # mask_key='mask',
                 patch_size=self.cfg.train.patch_size,
                 patch_per_sample=self.cfg.train.patch_per_sample,
@@ -121,12 +127,12 @@ class TriALSSegTrainDataLoader(TriALSBaseDataLoader):
                 bg_indices_key='mask_bg_indices'
             ),
             # Apply augmentations
-            Augmentationsd(keys=keys),
+            Augmentationsd(keys=image_key + mask_key, image_keys=image_key),
             # DEBUGGING: Save the images and masks for debugging purposes
             t.SafeSaveImaged(
-                keys=keys, output_dir=os.path.join(self.cfg.run_dir, "train_saved_samples")
+                keys=image_key + mask_key, output_dir=os.path.join(self.cfg.run_dir, "train_saved_samples")
             ) if self.debug else None,
-            t.DefaultFinalTransformsd(keys=['image', 'mask'], cleanup_keys=not self.debug)
+            t.DefaultFinalTransformsd(keys=image_key + mask_key, cleanup_keys=not self.debug)
         ]
         return transforms
 
@@ -136,15 +142,16 @@ class TriALSSegEvalDataLoader(TriALSBaseDataLoader):
         super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=split)
 
     def _get_transforms(self):
-        roi_keys = ['mask'] + (['crop_roi'] if self.cfg.preprocess.crop_roi else [])
-        keys = ['image'] + roi_keys
+        image_key = ['image']
+        mask_key = ['mask']
+        crop_roi_key = ['crop_roi'] if self.cfg.preprocess.crop_roi else []
 
         transforms = [
             # DEBUGGING: Log image path
-            t.LogFileNamed(name=self.logger.name, prefix='Loading Image', enabled=self.debug),
+            t.LogFileNamed(keys=image_key, name=self.logger.name, prefix='Loading Image', enabled=self.debug),
             t.DefaultInitTransformsd(
-                keys=keys,
-                label_keys=roi_keys,
+                keys=image_key + mask_key + crop_roi_key,
+                label_keys=mask_key + crop_roi_key,
                 spacing=self.cfg.preprocess.spacing,
                 orientation=self.cfg.preprocess.orientation,
                 resample_labels_to_match_images=False,  # They should have the same spacings
@@ -154,20 +161,22 @@ class TriALSSegEvalDataLoader(TriALSBaseDataLoader):
                 log_stats=self.logger.name if self.debug else False
             ),
             # Make sure the masks are binary
-            mt.AsDiscreted(keys=roi_keys, threshold=0.5),
+            mt.AsDiscreted(keys=mask_key + crop_roi_key, threshold=0.5),
             # DEBUGGING: Log image shape after loading
-            t.LogImageShaped(name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
+            t.LogShaped(keys=image_key, name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
             # Crop the non-empty part of the image
-            mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
+            mt.CropForegroundd(keys=image_key + mask_key + crop_roi_key, source_key=image_key[0], allow_smaller=True),
             # Crop the ROI (Pancreas and its surrounding area) if provided
-            mt.CropForegroundd(
-                keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True
-            ) if self.cfg.preprocess.crop_roi else None,
+            t.StaticCompose([
+                mt.CropForegroundd(keys=image_key + mask_key, source_key=crop_roi_key[0],
+                                   margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True),
+                mt.DeleteItemsd(keys=crop_roi_key),  # Memory cleanup
+            ]) if self.cfg.preprocess.crop_roi else None,
             # DEBUGGING: Save images and masks for debugging purposes
             t.SafeSaveImaged(
-                keys=keys, output_dir=os.path.join(self.cfg.run_dir, "eval_saved_samples")
+                keys=image_key + mask_key, output_dir=os.path.join(self.cfg.run_dir, "eval_saved_samples")
             ) if self.debug else None,
-            t.DefaultFinalTransformsd(keys=['image', 'mask'], cleanup_keys=not self.debug)
+            t.DefaultFinalTransformsd(keys=image_key + mask_key, cleanup_keys=not self.debug)
         ]
         return transforms
 
@@ -198,7 +207,6 @@ def test_TriALSDataLoader():
         "train": {
             "batch_size": 1,
             "num_workers": 0,
-            "cache_rate": 0.0,
             "patch_size": (96, 96, 96),
             "patch_per_sample": 16,
             "patch_fg_num": 15,
@@ -206,8 +214,7 @@ def test_TriALSDataLoader():
         },
         "eval": {
             "split": "TEST",
-            "num_workers": 0,
-            "cache_rate": 0.0,
+            "num_workers": 0
         }
     }
 

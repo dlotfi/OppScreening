@@ -8,9 +8,9 @@ from monai.data import MetaTensor
 from monai.utils import MetaKeys
 
 import data.transforms as t
+import data.shenzhen.transforms as st
 from data.augmentations import Augmentationsd
 from data.shenzhen.common import get_dataset_categories
-from data.shenzhen.transforms import MultiplyMaskByCatd
 from data.loader import PartitionedDataLoader
 
 
@@ -84,14 +84,16 @@ class ShenzhenSegEvalDataLoader(ShenzhenBaseDataLoader):
         super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=split)
 
     def _get_transforms(self):
-        roi_keys = ['mask'] + (['crop_roi'] if self.cfg.preprocess.crop_roi else [])
-        keys = ['image'] + roi_keys
+        image_key = ['image']
+        mask_key = ['mask']
+        crop_roi_key = ['crop_roi'] if self.cfg.preprocess.crop_roi else []
+
         transforms = [
             # DEBUGGING: Log image path
-            t.LogFileNamed(name=self.logger.name, prefix='Loading Image', enabled=self.debug),
+            t.LogFileNamed(keys=image_key, name=self.logger.name, prefix='Loading Image', enabled=self.debug),
             t.DefaultInitTransformsd(
-                keys=keys,
-                label_keys=roi_keys,
+                keys=image_key + mask_key + crop_roi_key,
+                label_keys=mask_key + crop_roi_key,
                 spacing=self.cfg.preprocess.spacing,
                 orientation=self.cfg.preprocess.orientation,
                 missing_keys_handler=self._add_default_mask,
@@ -102,21 +104,24 @@ class ShenzhenSegEvalDataLoader(ShenzhenBaseDataLoader):
                 log_stats=self.logger.name if self.debug else False
             ),
             # DEBUGGING: Log image shape after loading
-            t.LogImageShaped(name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
+            t.LogShaped(keys=image_key, name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
             # Crop the non-empty part of the image
-            mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
+            mt.CropForegroundd(keys=image_key + mask_key + crop_roi_key, source_key=image_key[0], allow_smaller=True),
             # Crop the ROI (Pancreas and its surrounding area) if provided
-            mt.CropForegroundd(
-                keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True
-            ) if self.cfg.preprocess.crop_roi else None,
+            t.StaticCompose([
+                mt.CropForegroundd(
+                    keys=image_key + mask_key, source_key=crop_roi_key[0],
+                    margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True),
+                mt.DeleteItemsd(keys=crop_roi_key), # Memory cleanup
+            ]) if self.cfg.preprocess.crop_roi else None,
             # Multiply 'mask' by 'category' to create a class-specific mask
-            MultiplyMaskByCatd(mask_key='mask', category_key='category'),
+            st.MultiplyMaskByCatd(mask_key=mask_key[0], category_key='category'),
             t.RenameItemsd(mappings={'category': 'label'}),
             # DEBUGGING: Save images and masks for debugging purposes
             t.SafeSaveImaged(
-                keys=keys, output_dir=os.path.join(self.cfg.run_dir, "eval_saved_samples")
+                keys=image_key + mask_key, output_dir=os.path.join(self.cfg.run_dir, "eval_saved_samples")
             ) if self.debug else None,
-            t.DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not self.debug)
+            t.DefaultFinalTransformsd(keys=image_key + mask_key + ['label'], cleanup_keys=not self.debug)
         ]
         return transforms
 
@@ -126,15 +131,16 @@ class ShenzhenSegTrainDataLoader(ShenzhenBaseDataLoader):
         super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split=split)
 
     def _get_transforms(self):
-        roi_keys = ['mask'] + (['crop_roi'] if self.cfg.preprocess.crop_roi else [])
-        keys = ['image'] + roi_keys
+        image_key = ['image']
+        mask_key = ['mask']
+        crop_roi_key = ['crop_roi'] if self.cfg.preprocess.crop_roi else []
 
         transforms = [
             # DEBUGGING: Log image path
-            t.LogFileNamed(name=self.logger.name, prefix='Loading Image', enabled=self.debug),
+            t.LogFileNamed(keys=image_key, name=self.logger.name, prefix='Loading Image', enabled=self.debug),
             t.DefaultInitTransformsd(
-                keys=keys,
-                label_keys=roi_keys,
+                keys=image_key + mask_key + crop_roi_key,
+                label_keys=mask_key + crop_roi_key,
                 spacing=self.cfg.preprocess.spacing,
                 orientation=self.cfg.preprocess.orientation,
                 missing_keys_handler=self._add_default_mask,
@@ -145,38 +151,40 @@ class ShenzhenSegTrainDataLoader(ShenzhenBaseDataLoader):
                 # log_stats=logger.name if debug else False
             ),
             # DEBUGGING: Log image shape after loading
-            t.LogImageShaped(name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
+            t.LogShaped(keys=image_key, name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
             # Crop the non-empty part of the image
             t.StaticCompose([
-                mt.CropForegroundd(keys=keys, source_key='image', allow_smaller=True),
+                mt.CropForegroundd(keys=image_key + mask_key + crop_roi_key, source_key=image_key[0], allow_smaller=True),
                 # DEBUGGING: Log image shape after cropping the foreground
-                t.LogImageShaped(name=self.logger.name, prefix='Cropped Foreground Image', enabled=self.debug),
+                t.LogShaped(keys=image_key, name=self.logger.name, prefix='Cropped Foreground Image', enabled=self.debug),
             ]),
             # Crop the ROI (Pancreas and its surrounding area) if provided
             t.StaticCompose([
-                mt.CropForegroundd(keys=keys, source_key='crop_roi', margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True),
+                mt.CropForegroundd(keys=image_key + mask_key, source_key=crop_roi_key[0],
+                                   margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True),
+                mt.DeleteItemsd(keys=crop_roi_key), # Memory cleanup
                 # DEBUGGING: Log image shape after cropping ROI
-                t.LogImageShaped(name=self.logger.name, prefix='Cropped ROI Image', enabled=self.debug),
+                t.LogShaped(keys=image_key, name=self.logger.name, prefix='Cropped ROI Image', enabled=self.debug),
             ]) if self.cfg.preprocess.crop_roi else None,
             # Random patch sampling
             t.RandomPatchd(
-                keys=keys,
-                image_key='image',
-                mask_key='mask',
+                keys=image_key + mask_key,
+                # image_key=image_key[0],
+                mask_key=mask_key[0],
                 patch_size=self.cfg.train.patch_size,
                 patch_per_sample=self.cfg.train.patch_per_sample,
                 patch_fg_num=self.cfg.train.patch_fg_num
             ),
             # Apply augmentations
-            Augmentationsd(keys=keys),
+            Augmentationsd(keys=image_key + mask_key, image_keys=image_key),
             # Multiply 'mask' by 'category' to create a class-specific mask
-            MultiplyMaskByCatd(mask_key='mask', category_key='category'),
+            st.MultiplyMaskByCatd(mask_key=mask_key[0], category_key='category'),
             t.RenameItemsd(mappings={'category': 'label'}),
             # DEBUGGING: Save the images and masks for debugging purposes
             t.SafeSaveImaged(
-                keys=keys, output_dir=os.path.join(self.cfg.run_dir, "train_saved_samples")
+                keys=image_key + mask_key, output_dir=os.path.join(self.cfg.run_dir, "train_saved_samples")
             ) if self.debug else None,
-            t.DefaultFinalTransformsd(keys=['image', 'label', 'mask'], cleanup_keys=not self.debug)
+            t.DefaultFinalTransformsd(keys=image_key + mask_key + ['label'], cleanup_keys=not self.debug)
         ]
         return transforms
 
@@ -207,7 +215,6 @@ def test_ShenzhenDataLoader():
             "binary_category": True,
             "batch_size": 1,
             "num_workers": 0,
-            "cache_rate": 0.0,
             "patch_size": (96, 96, 48),
             "patch_per_sample": 4,
             "patch_fg_num": 3,
@@ -215,8 +222,7 @@ def test_ShenzhenDataLoader():
         },
         "eval": {
             "binary_category": True,
-            "num_workers": 0,
-            "cache_rate": 0.0,
+            "num_workers": 0
         }
     }
 

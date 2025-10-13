@@ -15,7 +15,7 @@ class Augmentationsd(mt.Compose):
     def __init__(
             self,
             keys: KeysCollection,
-            image_keys: KeysCollection = 'image'
+            image_keys: KeysCollection
     ):
         # Set interpolation mode for all keys in image_keys to "bilinear" and for all other keys to "nearest"
         image_keys = ensure_tuple(image_keys)

@@ -408,7 +408,7 @@ class RenameItemsd(mt.MapTransform):
         return new_data
 
 
-class LogImageShaped(mt.DataStatsd):
+class LogShaped(mt.DataStatsd):
     """
     A customized DataStatsd transform to simplify logging image shape for debugging.
 
@@ -422,7 +422,7 @@ class LogImageShaped(mt.DataStatsd):
     def __init__(
         self,
         name: str,
-        keys: KeysCollection = 'image',
+        keys: KeysCollection,
         include_filename: bool = True,
         prefix: str | Sequence[str] = "Data",
         enabled: bool = True,
@@ -464,7 +464,7 @@ class LogFileNamed(mt.DataStatsd):
     def __init__(
         self,
         name: str,
-        keys: KeysCollection = 'image',
+        keys: KeysCollection,
         use_meta: bool | str = "Auto",
         prefix: str | Sequence[str] = "Data",
         enabled: bool = True,
