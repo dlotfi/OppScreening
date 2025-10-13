@@ -62,6 +62,7 @@ class DefaultTrainer:
         self.start_epoch = 1
         self.best_metric = NameValuePair('', float('-inf'))
         self.best_epoch = -1
+        self.from_scratch = True
 
     @classmethod
     def build_writer(cls, cfg):
@@ -151,9 +152,11 @@ class DefaultTrainer:
                     self.best_epoch = extra_info["best_epoch"]
                     self.logger.info(
                         f"Best {self.best_metric.name} {self.best_metric.value:.4f} @ epoch '{self.best_epoch}'.")
+                self.from_scratch = False
             elif ckpt_path or weights_path:
                 self.checkpoint_saver.load(
                     ckpt_path or weights_path, model, just_model_state=True)
+                self.from_scratch = False
 
     def get_train_batch_stats(self, batch_data):
         lr = self.optimizer.param_groups[0]['lr']
@@ -228,6 +231,19 @@ class DefaultTrainer:
                 self.writer.add_scalar(f"valid/{k}", v, epoch)
 
     def train(self):
+        if not self.from_scratch:
+            self.logger.info(f"Initial Evaluation of the Model")
+            metrics_data, val_total_time = self.evaluator.evaluate()
+            metrics_str = "\n".join(m.format_for_log(metrics_data[m.name]) for m in self.evaluator.metrics)
+            self.logger.info(
+                f"Evaluation Time {val_total_time:.3f}\n" +
+                metrics_str
+            )
+            main_metric = self.evaluator.get_main_metric_name_value(metrics_data)
+            if not self.best_metric.name and self.best_epoch == -1:  # best metric not set yet
+                self.best_metric = main_metric
+                self.best_epoch = 0
+
         self.logger.info(f"Start Training ...")
 
         # ---------------- training loop -----------------
