@@ -28,7 +28,7 @@ class CheckpointSaver:
             'metrics': metrics_data
         }
         if best_metric is not None:
-            state['best_metric'] = {best_metric.name: best_metric.value},
+            state['best_metric'] = {best_metric.name: best_metric.value}
             state['best_epoch'] = best_epoch
         torch.save(state, checkpoint_path)
         self.logger.info(f"Checkpoint was saved to '{checkpoint_path}'")
