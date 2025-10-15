@@ -3,6 +3,7 @@ from abc import ABC
 
 import pandas as pd
 import monai.transforms as mt
+import torch
 
 import data.transforms as t
 from data.augmentations import Augmentationsd
@@ -103,6 +104,7 @@ class PanTSSegEvalDataLoader(PanTSBaseDataLoader):
                 zscore_normalize=self.cfg.preprocess.zscore_normalize,
                 log_stats=self.logger.name if self.debug else False
             ),
+            mt.EnsureTyped(keys=image_key, dtype=torch.float16),  # Use float16 to save memory
             # DEBUGGING: Log image shape after loading
             t.LogShaped(keys=image_key, name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
             # Crop the non-empty part of the image
@@ -114,9 +116,13 @@ class PanTSSegEvalDataLoader(PanTSBaseDataLoader):
                 t.SafeCropForegroundd(
                     keys=image_key + mask_key, source_key=crop_roi_key[0],
                     margin=self.cfg.preprocess.crop_roi_margin or 0,
-                    min_size=self.cfg.preprocess.crop_roi_min_size or 0),
+                    min_size=self.cfg.preprocess.min_size or 0),
                 mt.DeleteItemsd(keys=crop_roi_key), # Memory cleanup
             ]) if self.num_crop_rois > 0 else None,
+            # Pad if smaller than min_size
+            mt.SpatialPadd(
+                keys=image_key + mask_key, spatial_size=self.cfg.preprocess.min_size, mode='constant'
+            ) if self.cfg.preprocess.min_size else None,
             t.RenameItemsd(mappings={'category': 'label'}),
             # DEBUGGING: Save images and masks for debugging purposes
             t.SafeSaveImaged(
@@ -150,6 +156,7 @@ class PanTSSegTrainDataLoader(PanTSBaseDataLoader):
                 zscore_normalize=self.cfg.preprocess.zscore_normalize,
                 # log_stats=self.logger.name if self.debug else False
             ),
+            mt.EnsureTyped(keys=image_key, dtype=torch.float16),  # Use float16 to save memory
             # DEBUGGING: Log image shape after loading
             t.LogShaped(keys=image_key, name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
             # Crop the non-empty part of the image
@@ -165,17 +172,21 @@ class PanTSSegTrainDataLoader(PanTSBaseDataLoader):
                 t.SafeCropForegroundd(
                     keys=image_key + mask_key, source_key=crop_roi_key[0],
                     margin=self.cfg.preprocess.crop_roi_margin or 0,
-                    min_size=self.cfg.preprocess.crop_roi_min_size or 0),
+                    min_size=self.cfg.preprocess.min_size or 0),
                 mt.DeleteItemsd(keys=crop_roi_key), # Memory cleanup
                 # DEBUGGING: Log image shape after cropping ROI
                 t.LogShaped(keys=image_key, name=self.logger.name, prefix='Cropped ROI Image', enabled=self.debug),
             ]) if self.num_crop_rois > 0 else None,
+            # Pad if smaller than min_size
+            mt.SpatialPadd(
+                keys=image_key + mask_key, spatial_size=self.cfg.preprocess.min_size, mode='constant'
+            ) if self.cfg.preprocess.min_size else None,
             # Random patch sampling
             t.RandomPatchd(
                 keys=image_key + mask_key,
                 # image_key=image_key[0],
                 mask_key=mask_key[0],
-                mask_key_index=self.cfg.train.patch_fg_class_index,
+                mask_key_index=self.cfg.dataset.roi_names.index(self.cfg.train.patch_fg_class),
                 patch_size=self.cfg.train.patch_size,
                 patch_per_sample=self.cfg.train.patch_per_sample,
                 patch_fg_num=self.cfg.train.patch_fg_num
@@ -202,35 +213,32 @@ def test_PanTSDataLoader():
     cfg = {
         "run_dir": "runs",
         "dataset": {
-            "data_dir": "datasets/Shenzhen_Hospital",
-            "metadata_path": "datasets/Shenzhen_Hospital/metadata4.csv",
-            "categories": ["Normal", "PDAC", "Cystadenoma", "PNET", "SPT", "IPMN"],
-            "roi_names": ["spleen", "kidney_right", "kidney_left", "gall_bladder", "esophagus", "liver", "stomach",
-                          "aorta", "postcava", "portal_vein_and_splenic_vein", "pancreas", "adrenal_gland_right",
-                          "adrenal_gland_left", "duodenum", "hepatic_vessel", "lung_right", "lung_left", "colon",
-                          "intestine", "rectum", "bladder", "prostate", "femur_left", "femur_right", "celiac_truck",
-                          "kidney_tumor", "liver_tumor", "pancreas_tumor", "hepatic_vessel_tumor", "lung_tumor",
-                          "colon_tumor", "kidney_cyst"]
+            "data_dir": "datasets/PanTS",
+            "metadata_path": "datasets/PanTS/metadata_mini_1.csv",
+            "roi_names": ["adrenal_gland_left", "adrenal_gland_right", "aorta", "bladder", "celiac_artery", "colon",
+                          "common_bile_duct", "duodenum", "femur_left", "femur_right", "gall_bladder", "kidney_left",
+                          "kidney_right", "liver", "lung_left", "lung_right", "pancreas", "pancreas_body",
+                          "pancreas_head", "pancreas_tail", "pancreatic_duct", "pancreatic_lesion", "postcava",
+                          "prostate", "spleen", "stomach", "superior_mesenteric_artery", "veins"]
         },
         "preprocess": {
             "spacing": [1.25, 1.25, 1.25],
             "orientation": "RAS",
             "intensity_range": [-175, 250],
             "zscore_normalize": False,
-            "crop_roi_name": "pancreas",
-            "crop_roi_margin": 50
+            "crop_roi_name": ["pancreas", "pancreas_body", "pancreas_head", "pancreas_tail"],
+            "crop_roi_margin": 50,
+            "min_size": [64, 64, 64]
         },
         "train": {
-            "binary_category": True,
             "batch_size": 1,
             "num_workers": 0,
             "patch_size": [64, 64, 64],
-            "patch_per_sample": 4,
-            "patch_fg_num": 2,
-            "patch_fg_class_index": 27
+            "patch_per_sample": 2,
+            "patch_fg_num": 1,
+            "patch_fg_class": "pancreatic_lesion"
         },
         "eval": {
-            "binary_category": True,
             "num_workers": 0
         }
     }

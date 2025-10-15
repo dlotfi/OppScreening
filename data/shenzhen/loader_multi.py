@@ -164,7 +164,7 @@ class ShenzhenSegMultiLabelTrainDataLoader(ShenzhenSegMultiLabelBaseDataLoader):
                 keys=image_key + mask_key,
                 # image_key=image_key[0],
                 mask_key=mask_key[0],
-                mask_key_index=self.cfg.train.patch_fg_class_index,
+                mask_key_index=self.cfg.dataset.roi_names.index(self.cfg.train.patch_fg_class),
                 patch_size=self.cfg.train.patch_size,
                 patch_per_sample=self.cfg.train.patch_per_sample,
                 patch_fg_num=self.cfg.train.patch_fg_num
@@ -216,7 +216,7 @@ def test_ShenzhenDataLoader():
             "patch_size": [64, 64, 64],
             "patch_per_sample": 4,
             "patch_fg_num": 2,
-            "patch_fg_class_index": 27
+            "patch_fg_class": "pancreas_tumor"
         },
         "eval": {
             "binary_category": True,

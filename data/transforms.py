@@ -143,7 +143,6 @@ class RandomPatchd(mt.RandCropByPosNegLabeld):
             mask_key_index: int | None = None,
             fg_indices_key: str = None,
             bg_indices_key: str = None,
-            pad_if_smaller: bool = False,
         ):
         if mask_key is None:
             assert fg_indices_key is not None and bg_indices_key is not None, \
@@ -153,8 +152,6 @@ class RandomPatchd(mt.RandCropByPosNegLabeld):
         self.mask_key = mask_key
         self.mask_key_index = mask_key_index
         self.temp_mask_key = "_temp_mask_for_cropping" if mask_key_index is not None else None
-        self.pad_if_smaller = pad_if_smaller
-        self.padder = mt.SpatialPad(spatial_size=patch_size)
 
         super().__init__(
             keys=keys,
@@ -165,7 +162,7 @@ class RandomPatchd(mt.RandCropByPosNegLabeld):
             pos=patch_fg_num,
             neg=patch_per_sample - patch_fg_num,
             num_samples=patch_per_sample,
-            allow_smaller=pad_if_smaller,
+            allow_smaller=False,
             image_key=image_key
         )
 
@@ -184,10 +181,6 @@ class RandomPatchd(mt.RandCropByPosNegLabeld):
             # Clean up the temporary mask key
             if self.temp_mask_key in item:
                 del item[self.temp_mask_key]
-            # Pad if smaller
-            if self.pad_if_smaller:
-                for key in self.key_iterator(item):
-                    item[key] = self.padder(item[key])
 
         return result
 
