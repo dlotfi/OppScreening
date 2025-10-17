@@ -50,7 +50,7 @@ class Universal_model(nn.Module):
             self.text_to_vision = nn.Linear(512, 256)
         self.class_num = out_channels
 
-    def load_from(self, weights, logger=None):
+    def load_weights(self, weights, logger=None):
         if logger is None:
             import builtins
             logger = type('PrintLogger', (), {'info': builtins.print, 'warn': builtins.print})()

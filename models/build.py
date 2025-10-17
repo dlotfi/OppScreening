@@ -1,11 +1,12 @@
 from monai.networks.layers import Norm
-from monai.networks.nets import DenseNet121, resnet50, UNet, SwinUNETR
+from monai.networks.nets import DenseNet121, resnet50, UNet
 from monai.networks.nets.densenet import _Transition
 
 from utils import Config
 from .Universal_model import Universal_model
 from .pix2pix import UNetGenerator, PatchGANDiscriminator
 from .pool3d import DeterministicPool3d
+from .swin_unetr import SwinUNETR
 
 
 def build_model(model_cfg, deterministic_algorithms):
@@ -65,12 +66,13 @@ def build_model(model_cfg, deterministic_algorithms):
         return unet
     elif model_name == 'swinunetr':
         swin_unetr = SwinUNETR(
-            spatial_dims=3,
             img_size=model_cfg.input_size,
             in_channels=in_channels,
             out_channels=num_classes,
             feature_size=model_cfg.feature_size,
-            use_checkpoint=model_cfg.use_checkpoint
+            use_checkpoint=bool(model_cfg.use_checkpoint),
+            use_v2=bool(model_cfg.use_v2),
+            out_mapping=model_cfg.out_mapping
         )
         # todo: check deterministic algorithms support for SwinUNETR
         return swin_unetr

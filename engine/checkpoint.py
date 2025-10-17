@@ -36,14 +36,14 @@ class CheckpointSaver:
     def _load_state_dict(self, model, checkpoint):
         if hasattr(model, 'module'):
             model = model.module
-        if hasattr(model, 'load_from'):
-            self.logger.info("Using custom load_from method for model.")
-            # Check if 'logger' is an argument of load_from
-            sig = inspect.signature(model.load_from)
+        if hasattr(model, 'load_weights'):
+            self.logger.info("Using custom load_weights method for model.")
+            # Check if 'logger' is an argument of load_weights
+            sig = inspect.signature(model.load_weights)
             if 'logger' in sig.parameters:
-                model.load_from(checkpoint, logger=self.logger)
+                model.load_weights(checkpoint, logger=self.logger)
             else:
-                model.load_from(checkpoint)
+                model.load_weights(checkpoint)
             checkpoint.pop('state_dict', None)
             return
         # Remove 'module.' prefix from state_dict keys if exists

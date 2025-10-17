@@ -137,7 +137,7 @@ class UNet3D(nn.Module):
         # return self.out
         return self.out512, self.out_up_64
 
-    # def load_from(self, weights):
+    # def load_weights(self, weights):
     #     model_dict = weights["net"]
     #     store_dict = self.state_dict()
     #     for key in model_dict.keys():
