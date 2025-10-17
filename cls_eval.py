@@ -69,6 +69,7 @@ class ClsEvaluator(DefaultEvaluator):
             output_dir=output_dir,
             output_ext=".nii.gz",
             output_name_formatter=name_with_key_formatter,
+            data_root_dir=self.cfg.dataset.data_dir,
             separate_folder=False,
             print_log=False,
             mode='nearest'
