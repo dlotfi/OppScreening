@@ -1,4 +1,5 @@
 import os
+import sys
 
 import torch
 import torch.nn.functional as F
@@ -15,8 +16,9 @@ import pandas as pd
 
 
 class SegEvaluator(DefaultEvaluator):
-    def __init__(self, cfg, **kwargs):
+    def __init__(self, cfg, only_predict: bool = False, **kwargs):
         super().__init__(cfg, **kwargs)
+        self.only_predict = only_predict
         self.prob_aggregator = ProbabilityAggregator(cfg.eval.prob_aggregator)
         self.category_names = self.eval_loader.category_names
         self.num_classes = self.cfg.model.num_classes
@@ -27,6 +29,9 @@ class SegEvaluator(DefaultEvaluator):
             f"Number of classes ({self.num_classes}) does not match number of segmentation category names ({len(self.category_names['SEG'])})"
         self.post_pred_transform = AsDiscrete(argmax=True, to_onehot=self.num_classes)
         self.skip_saving_classes = ensure_sequence(self.cfg.eval.skip_saving_classes)
+        # If only predicting, drop all metrics to avoid any aggregation work
+        if self.only_predict:
+            self.metrics = []
 
     def _logits_to_seg_probs(self, volume_logits):
         if self.cfg.model.num_classes == 1:
@@ -59,18 +64,19 @@ class SegEvaluator(DefaultEvaluator):
         csv_path = os.path.join(output_dir, 'volume_preds.csv')
         batch_size = len(batch_data['image'])
 
-        # Detect if mask is single-channel (multi-class) or multi-channel (multi-label)
-        is_single_channel_mask = batch_data['mask'][0].shape[0] == 1
+        # Only access/save ground-truth mask when available and not in only-predict mode
+        has_mask = (not self.only_predict) and ("mask" in batch_data)
+        is_single_channel_mask = batch_data['mask'][0].shape[0] == 1 if has_mask else False
 
         # Prepare keys for saving
         saver_keys = ["image"]
-        if is_single_channel_mask:
+        if has_mask and is_single_channel_mask:
             saver_keys.append("mask")
         for c in range(self.num_classes):
             if c in self.skip_saving_classes:
                 continue
             saver_keys.extend([f"prob_{c}", f"pred_{c}"])
-            if not is_single_channel_mask:
+            if has_mask and not is_single_channel_mask:
                 saver_keys.append(f"mask_{c}")
 
         saver = SaveImaged(
@@ -93,13 +99,14 @@ class SegEvaluator(DefaultEvaluator):
             probs_i = torch.Tensor(volume_probs_seg[i])
             preds_i = torch.Tensor(volume_preds_seg[i])
             image_i = torch.Tensor(batch_data["image"][i])
-            mask_i = torch.Tensor(batch_data['mask'][i])  # (C_or_1, ...)
+            if has_mask:
+                mask_i = torch.Tensor(batch_data['mask'][i])  # (C_or_1, ...)
 
             sample_dict = {
                 "image": image_i,
                 "image_meta_dict": {**meta_dict_img, "key": "image"}
             }
-            if is_single_channel_mask:
+            if has_mask and is_single_channel_mask:
                 sample_dict["mask"] = mask_i
                 sample_dict["mask_meta_dict"] = {**meta_dict_img, "key": "mask"}
 
@@ -111,7 +118,7 @@ class SegEvaluator(DefaultEvaluator):
                 sample_dict[f"prob_{c}_meta_dict"] = {**meta_dict_img, "key": f"prob_{cat_name}"}
                 sample_dict[f"pred_{c}"] = preds_i[c:c + 1]
                 sample_dict[f"pred_{c}_meta_dict"] = {**meta_dict_img, "key": f"pred_{cat_name}"}
-                if not is_single_channel_mask:
+                if has_mask and not is_single_channel_mask:
                     mask_c = mask_i[c:c + 1].to(torch.uint8)
                     sample_dict[f"mask_{c}"] = mask_c
                     sample_dict[f"mask_{c}_meta_dict"] = {**meta_dict_img, "key": f"mask_{cat_name}"}
@@ -133,10 +140,6 @@ class SegEvaluator(DefaultEvaluator):
             batch_data (dict): Dictionary containing 'image', 'label', and 'mask' keys.
         """
         images = batch_data['image'].to(self.device)  # Shape: (B, C, H, W, D)
-        labels = batch_data['label'].to(self.device)  # Shape: (B)
-        masks = batch_data['mask'].to(self.device)  # Shape: (B, 1, H, W, D)
-
-        num_cls_classes = len(self.category_names["CLS"])
 
         with torch.amp.autocast(self.device.type):
             volume_logits = sliding_window_inference(
@@ -151,38 +154,56 @@ class SegEvaluator(DefaultEvaluator):
             volume_probs_seg = self._logits_to_seg_probs(volume_logits)
             volume_probs_cls = self._seg_probs_to_cls_probs(volume_probs_seg)
 
-            volume_preds_cls = torch.argmax(volume_probs_cls, dim=1)
-            volume_preds_cls = F.one_hot(volume_preds_cls, num_classes=num_cls_classes)
-            labels_one_hot = F.one_hot(labels, num_classes=num_cls_classes)
-
             volume_preds_seg = torch.stack([
                 self.post_pred_transform(probs)
                 for probs in decollate_batch(volume_probs_seg)
             ])
 
-            for metric in self.metrics:
-                if isinstance(metric, DiceScoreMetric):
-                    if metric.require_binarized_pred:
-                        metric.accumulate(volume_preds_seg, masks)
-                    else:
-                        metric.accumulate(volume_probs_seg, masks)
-                elif isinstance(metric, (ConfMatMetric, AUROCMetric)):
-                    if metric.require_binarized_pred:
-                        metric.accumulate(volume_preds_cls, labels_one_hot)
-                    else:
-                        metric.accumulate(volume_probs_cls, labels_one_hot)
+        # Save predictions if requested
+        if self.output_results:
+            self._save_batch_results(batch_data, volume_probs_seg, volume_preds_seg, volume_probs_cls)
 
-            if self.output_results:
-                self._save_batch_results(batch_data, volume_probs_seg, volume_preds_seg, volume_probs_cls)
+        # If only predicting, skip all metric computations
+        if self.only_predict:
+            return
+
+        labels = batch_data['label'].to(self.device)  # Shape: (B)
+        masks = batch_data['mask'].to(self.device)  # Shape: (B, 1, H, W, D)
+
+        num_cls_classes = len(self.category_names["CLS"])
+
+        volume_preds_cls = torch.argmax(volume_probs_cls, dim=1)
+        volume_preds_cls = F.one_hot(volume_preds_cls, num_classes=num_cls_classes)
+        labels_one_hot = F.one_hot(labels, num_classes=num_cls_classes)
+
+        for metric in self.metrics:
+            if isinstance(metric, DiceScoreMetric):
+                if metric.require_binarized_pred:
+                    metric.accumulate(volume_preds_seg, masks)
+                else:
+                    metric.accumulate(volume_probs_seg, masks)
+            elif isinstance(metric, (ConfMatMetric, AUROCMetric)):
+                if metric.require_binarized_pred:
+                    metric.accumulate(volume_preds_cls, labels_one_hot)
+                else:
+                    metric.accumulate(volume_probs_cls, labels_one_hot)
 
 
 def main(args):
     cfg = load_config(args.config_file, args.opts)
     evaluator = SegEvaluator(
-        cfg, debug=args.debug, output_results=True, ckpt_path=args.ckpt_path, no_progress=args.no_progress)
+        cfg, debug=args.debug, output_results=True, ckpt_path=args.ckpt_path,
+        only_predict=args.only_predict, no_progress=args.no_progress)
     evaluator.logger.log_params(cfg, args)
     evaluator.evaluate()
 
 
+def seg_eval_additional_args(parser):
+    parser.add_argument(
+        "--only-predict",
+        action="store_true",
+        help="If set, only perform prediction and save results without computing metrics."
+    )
+
 if __name__ == "__main__":
-    parse_args_and_launch(main)  # pragma: no cover
+    parse_args_and_launch(main, seg_eval_additional_args)  # pragma: no cover

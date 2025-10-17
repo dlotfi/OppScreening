@@ -243,7 +243,7 @@ def test_PanTSDataLoader():
         }
     }
 
-    logger = setup_logger(name="TestShenzhenDataLoader", output="runs/loader_log.txt", debug=True)
+    logger = setup_logger(name="TestPanTSDataLoader", output="runs/loader_log.txt", debug=True)
     train_loader = PanTSSegTrainDataLoader(cfg, logger, seed=0, debug=True)
     eval_loader = PanTSSegEvalDataLoader(cfg, logger, debug=True)
     print("Train data loader ....")

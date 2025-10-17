@@ -19,8 +19,6 @@ class PartitionedDataLoader(DataLoader, ABC):
         self.debug = debug
         self.category_names = self._get_category_names()
         # Get transforms from child class implementation
-        self.transforms = self._get_transforms()
-        self.transforms = [t for t in self.transforms if t is not None]
         data_list = self._read_data_list()
         data_stats = self._format_stats_for_log(data_list)
         if data_stats:
@@ -30,6 +28,8 @@ class PartitionedDataLoader(DataLoader, ABC):
         if split_config.batch_size is None:
             split_config.batch_size = get_world_size()
         batch_size = split_config.batch_size // get_world_size()
+        self.transforms = self._get_transforms()
+        self.transforms = [t for t in self.transforms if t is not None]
         compose_transform = mt.Compose(
             self.transforms,
             # log_stats=logger.name if debug else False,

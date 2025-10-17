@@ -107,7 +107,7 @@ class DefaultInitTransformsd(StaticCompose):
             ) if spacing is not None else None,
             mt.ResampleToMatchd(
                 keys=label_keys, key_dst=image_keys[0], mode=labels_resampling_mode
-            ) if resample_labels_to_match_images else None,
+            ) if resample_labels_to_match_images and label_keys else None,
             mt.ScaleIntensityRanged(
                 keys=image_keys, a_min=intensity_range[0], a_max=intensity_range[1],
                 b_min=0.0, b_max=1.0, clip=True
@@ -115,7 +115,9 @@ class DefaultInitTransformsd(StaticCompose):
             mt.NormalizeIntensityd(
                 keys=image_keys, nonzero=True, channel_wise=True
             ) if zscore_normalize else None,
-            mt.EnsureTyped(keys=label_keys, dtype=labels_dtype),
+            mt.EnsureTyped(
+                keys=label_keys, dtype=labels_dtype
+            ) if label_keys else None,
         ]
         super().__init__(transforms, log_stats)       
 

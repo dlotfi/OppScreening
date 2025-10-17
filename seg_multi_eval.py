@@ -3,7 +3,7 @@ from monai.transforms import AsDiscrete
 from monai.utils import Average
 
 from engine import parse_args_and_launch
-from seg_eval import SegEvaluator
+from seg_eval import SegEvaluator, seg_eval_additional_args
 from utils import load_config, NameValuePair
 
 
@@ -33,10 +33,11 @@ class SegMultiLabelEvaluator(SegEvaluator):
 def main(args):
     cfg = load_config(args.config_file, args.opts)
     evaluator = SegMultiLabelEvaluator(
-        cfg, debug=args.debug, output_results=True, ckpt_path=args.ckpt_path, no_progress=args.no_progress)
+        cfg, debug=args.debug, output_results=True, ckpt_path=args.ckpt_path,
+        only_predict=args.only_predict, no_progress=args.no_progress)
     evaluator.logger.log_params(cfg, args)
     evaluator.evaluate()
 
 
 if __name__ == "__main__":
-    parse_args_and_launch(main)  # pragma: no cover
+    parse_args_and_launch(main, seg_eval_additional_args)  # pragma: no cover

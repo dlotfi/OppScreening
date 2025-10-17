@@ -136,8 +136,19 @@ def _distributed_worker(
         dist.destroy_process_group()
 
 
-def parse_args_and_launch(main_func) -> None:
-    args = default_argument_parser().parse_args()
+def parse_args_and_launch(main_func, extend_parser=None) -> None:
+    """
+    Parse CLI args using the default parser, optionally extending it, then launch.
+
+    Args:
+        main_func: entry point to run after parsing.
+        extend_parser (callable|None): a function taking (parser) that can add extra arguments
+            to the default_argument_parser() before parsing.
+    """
+    parser = default_argument_parser()
+    if extend_parser is not None:
+        extend_parser(parser)
+    args = parser.parse_args()
     launch(
         main_func,
         args.num_gpus,

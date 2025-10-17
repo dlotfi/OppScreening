@@ -1,5 +1,6 @@
 from utils import Config
-from .pants.loader import PanTSSegTrainDataLoader, PanTSSegEvalDataLoader
+from .msd.loader import MedicalDecathlonSegEvalDataLoader
+from .pants.loader_multi import PanTSSegTrainDataLoader, PanTSSegEvalDataLoader
 from .prefetch import CudaPrefetcher
 from .shenzhen.loader_dyn import ShenzhenClsEvalDataLoaderDyn, ShenzhenClsTrainDataLoaderDyn, \
     ShenzhenSegEvalDataLoaderDyn, ShenzhenSegTrainDataLoaderDyn
@@ -45,6 +46,8 @@ def get_eval_loader(cfg, logger, device, debug, **kwargs):
         loader = TriALSSegEvalDataLoader(cfg, logger, debug, **kwargs)
     elif cfg.dataset.name == "PanTS" and cfg.task == "Segmentation":
         loader = PanTSSegEvalDataLoader(cfg, logger, debug, **kwargs)
+    elif cfg.dataset.name == "MedicalSegmentationDecathlon" and cfg.task == "Segmentation":
+        loader = MedicalDecathlonSegEvalDataLoader(cfg, logger, debug, **kwargs)
     if loader is not None:
         return CudaPrefetcher(loader, device) if cfg.eval.prefetch_data else loader
     raise ValueError(f"Unsupported task: {cfg.task} or dataset: {cfg.dataset.name}. ")
