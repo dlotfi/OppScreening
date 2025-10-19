@@ -92,7 +92,7 @@ class PanTSSegEvalDataLoader(PanTSBaseDataLoader):
 
         transforms = [
             # DEBUGGING: Log image path
-            t.LogFileNamed(keys=image_key, name=self.logger.name, prefix='Loading Image', enabled=self.debug),
+            t.LogFileNamed(keys=image_key, name=self.logger.name, prefix='Loading Image') if self.debug else None,
             t.DefaultInitTransformsd(
                 keys=image_key + mask_key + crop_roi_key,
                 label_keys=mask_key + crop_roi_key,
@@ -106,7 +106,7 @@ class PanTSSegEvalDataLoader(PanTSBaseDataLoader):
             ),
             mt.EnsureTyped(keys=image_key, dtype=torch.float16),  # Use float16 to save memory
             # DEBUGGING: Log image shape after loading
-            t.LogShaped(keys=image_key, name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
+            t.LogShaped(keys=image_key, name=self.logger.name, prefix='Loaded Image') if self.debug else None,
             # Crop the non-empty part of the image
             mt.CropForegroundd(keys=image_key + mask_key + crop_roi_key, source_key=image_key[0], allow_smaller=True),
             # Crop the ROI (Pancreas and its surrounding area) if provided
@@ -144,7 +144,7 @@ class PanTSSegTrainDataLoader(PanTSBaseDataLoader):
 
         transforms = [
             # DEBUGGING: Log image path
-            t.LogFileNamed(keys=image_key, name=self.logger.name, prefix='Loading Image', enabled=self.debug),
+            t.LogFileNamed(keys=image_key, name=self.logger.name, prefix='Loading Image') if self.debug else None,
             t.DefaultInitTransformsd(
                 keys=image_key + mask_key + crop_roi_key,
                 label_keys=mask_key + crop_roi_key,
@@ -158,12 +158,12 @@ class PanTSSegTrainDataLoader(PanTSBaseDataLoader):
             ),
             mt.EnsureTyped(keys=image_key, dtype=torch.float16),  # Use float16 to save memory
             # DEBUGGING: Log image shape after loading
-            t.LogShaped(keys=image_key, name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
+            t.LogShaped(keys=image_key, name=self.logger.name, prefix='Loaded Image') if self.debug else None,
             # Crop the non-empty part of the image
             t.StaticCompose([
                 mt.CropForegroundd(keys=image_key + mask_key + crop_roi_key, source_key=image_key[0], allow_smaller=True),
                 # DEBUGGING: Log image shape after cropping the foreground
-                t.LogShaped(keys=image_key, name=self.logger.name, prefix='Cropped Foreground Image', enabled=self.debug),
+                t.LogShaped(keys=image_key, name=self.logger.name, prefix='Cropped Foreground Image') if self.debug else None,
             ]),
             # Crop the ROI (Pancreas and its surrounding area) if provided
             t.StaticCompose([
@@ -175,7 +175,7 @@ class PanTSSegTrainDataLoader(PanTSBaseDataLoader):
                     min_size=self.cfg.preprocess.min_size or 0),
                 mt.DeleteItemsd(keys=crop_roi_key), # Memory cleanup
                 # DEBUGGING: Log image shape after cropping ROI
-                t.LogShaped(keys=image_key, name=self.logger.name, prefix='Cropped ROI Image', enabled=self.debug),
+                t.LogShaped(keys=image_key, name=self.logger.name, prefix='Cropped ROI Image') if self.debug else None,
             ]) if self.num_crop_rois > 0 else None,
             # Pad if smaller than min_size
             mt.SpatialPadd(

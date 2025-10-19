@@ -1,10 +1,9 @@
 import os
-import sys
 
 import torch
 import torch.nn.functional as F
 from monai.inferers import sliding_window_inference
-from monai.transforms import SaveImaged, AsDiscrete
+from monai.transforms import SaveImaged, AsDiscrete, Invertd
 from monai.data import decollate_batch
 
 from data import get_eval_loader
@@ -45,6 +44,46 @@ class SegEvaluator(DefaultEvaluator):
             volume_probs_seg.permute(0, 2, 3, 4, 1)
         )
 
+    def _invert_to_original_space(self, sample_dict):
+        """
+        Invert image, mask, and predictions back to original spacing/size/orientation and undo cropping.
+        """
+        # retrieve the preprocessing transform applied to the eval dataset.
+        fwd_transform = self.eval_loader.dataset.transform
+
+        mask_keys = [k for k in sample_dict.keys() if k.startswith("mask") and not k.endswith("meta_dict")]
+        prob_keys = [k for k in sample_dict.keys() if k.startswith("prob")]
+        pred_keys = [k for k in sample_dict.keys() if k.startswith("pred")]
+
+        # invert discrete preds and masks with nearest neighbor
+        if mask_keys or pred_keys:
+            inv_nn = Invertd(
+                keys=mask_keys + pred_keys,
+                transform=fwd_transform,
+                orig_keys="image",
+                nearest_interp=True,
+                to_tensor=True,
+                allow_missing_keys=True,
+            )
+            sample_dict = inv_nn(sample_dict)
+            # store preds and masks as uint8
+            for k in pred_keys + mask_keys:
+                sample_dict[k] = sample_dict[k].to(torch.uint8)
+
+        # invert image and probabilities with linear interpolation
+        # Note: image must be inverted last, since Invert transform clears applied_operations
+        inv_linear = Invertd(
+            keys=prob_keys + ["image"],
+            transform=fwd_transform,
+            orig_keys="image",
+            nearest_interp=False,
+            to_tensor=True,
+            allow_missing_keys=True,
+        )
+        sample_dict = inv_linear(sample_dict)
+
+        return sample_dict
+
     @classmethod
     def build_eval_loader(cls, cfg, logger, device, debug):
         return get_eval_loader(cfg, logger, device, debug, split=cfg.eval.split, keep_meta=True)
@@ -64,17 +103,19 @@ class SegEvaluator(DefaultEvaluator):
         csv_path = os.path.join(output_dir, 'volume_preds.csv')
         batch_size = len(batch_data['image'])
 
-        # Only access/save ground-truth mask when available and not in only-predict mode
-        has_mask = (not self.only_predict) and ("mask" in batch_data)
+        # Only save ground-truth mask when available
+        has_mask = "mask" in batch_data
+        # Check if mask is single-channel
         is_single_channel_mask = batch_data['mask'][0].shape[0] == 1 if has_mask else False
 
-        # Prepare keys for saving
+        # Class indices to save
+        class_indices = [c for c in range(self.num_classes) if c not in self.skip_saving_classes]
+
+        # Prepare keys to save
         saver_keys = ["image"]
         if has_mask and is_single_channel_mask:
             saver_keys.append("mask")
-        for c in range(self.num_classes):
-            if c in self.skip_saving_classes:
-                continue
+        for c in class_indices:
             saver_keys.extend([f"prob_{c}", f"pred_{c}"])
             if has_mask and not is_single_channel_mask:
                 saver_keys.append(f"mask_{c}")
@@ -82,7 +123,7 @@ class SegEvaluator(DefaultEvaluator):
         saver = SaveImaged(
             keys=saver_keys,
             meta_keys=None,
-            meta_key_postfix="meta_dict",
+            meta_key_postfix=None, # Use meta from MetaTensor data
             output_postfix="",
             output_dir=output_dir,
             output_ext=".nii.gz",
@@ -94,37 +135,32 @@ class SegEvaluator(DefaultEvaluator):
 
         rows = []
         for i in range(batch_size):
-            meta_dict_img = dict(batch_data['image'][i].meta)
-            # Convert to regular Tensors (no embedded meta), otherwise saver will ignore provided metadata.
-            probs_i = torch.Tensor(volume_probs_seg[i])
-            preds_i = torch.Tensor(volume_preds_seg[i])
-            image_i = torch.Tensor(batch_data["image"][i])
-            if has_mask:
-                mask_i = torch.Tensor(batch_data['mask'][i])  # (C_or_1, ...)
-
-            sample_dict = {
-                "image": image_i,
-                "image_meta_dict": {**meta_dict_img, "key": "image"}
-            }
+            # Add data to save
+            sample_dict = {"image": batch_data["image"][i]}
             if has_mask and is_single_channel_mask:
-                sample_dict["mask"] = mask_i
-                sample_dict["mask_meta_dict"] = {**meta_dict_img, "key": "mask"}
-
-            for c in range(self.num_classes):
-                if c in self.skip_saving_classes:
-                    continue
-                cat_name = self.category_names["SEG"][c]
-                sample_dict[f"prob_{c}"] = probs_i[c:c + 1]
-                sample_dict[f"prob_{c}_meta_dict"] = {**meta_dict_img, "key": f"prob_{cat_name}"}
-                sample_dict[f"pred_{c}"] = preds_i[c:c + 1]
-                sample_dict[f"pred_{c}_meta_dict"] = {**meta_dict_img, "key": f"pred_{cat_name}"}
+                sample_dict["mask"] = batch_data['mask'][i]
+            for c in class_indices:
+                sample_dict[f"prob_{c}"] = volume_probs_seg[i][c:c + 1]
+                sample_dict[f"pred_{c}"] = volume_preds_seg[i][c:c + 1]
                 if has_mask and not is_single_channel_mask:
-                    mask_c = mask_i[c:c + 1].to(torch.uint8)
-                    sample_dict[f"mask_{c}"] = mask_c
-                    sample_dict[f"mask_{c}_meta_dict"] = {**meta_dict_img, "key": f"mask_{cat_name}"}
+                    sample_dict[f"mask_{c}"] = batch_data['mask'][i][c:c + 1].to(torch.uint8)
+
+            # Invert to original space when only predicting
+            if self.only_predict:
+                sample_dict = self._invert_to_original_space(sample_dict)
+
+            # Set meta keys after potential inversion (since inversion copies image meta to others)
+            if has_mask and is_single_channel_mask:
+                sample_dict["mask"].meta["key"] = "mask"
+            for c in class_indices:
+                cat_name = self.category_names["SEG"][c]
+                sample_dict[f"prob_{c}"].meta["key"] = f"prob_{cat_name}"
+                sample_dict[f"pred_{c}"].meta["key"] = f"pred_{cat_name}"
+                if has_mask and not is_single_channel_mask:
+                    sample_dict[f"mask_{c}"].meta["key"] = f"mask_{cat_name}"
 
             saver(sample_dict)
-            filename = os.path.basename(get_filename_from_meta(meta_dict_img))
+            filename = os.path.basename(get_filename_from_meta(sample_dict["image"].meta))
             rows.append([filename] + volume_probs_cls[i].tolist())
 
         columns = ["File Name"] + self.category_names["CLS"]

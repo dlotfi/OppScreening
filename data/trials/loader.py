@@ -67,7 +67,7 @@ class TriALSSegTrainDataLoader(TriALSBaseDataLoader):
 
         transforms = [
             # DEBUGGING: Log image path
-            t.LogFileNamed(keys=image_key, name=self.logger.name, prefix='Loading Image', enabled=self.debug),
+            t.LogFileNamed(keys=image_key, name=self.logger.name, prefix='Loading Image') if self.debug else None,
             t.DefaultInitTransformsd(
                 keys=image_key + mask_key + crop_roi_key,
                 label_keys=mask_key + crop_roi_key,
@@ -82,12 +82,12 @@ class TriALSSegTrainDataLoader(TriALSBaseDataLoader):
             # Make sure the masks are binary
             mt.AsDiscreted(keys=mask_key + crop_roi_key, threshold=0.5),
             # DEBUGGING: Log image shape after loading
-            t.LogShaped(keys=image_key, name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
+            t.LogShaped(keys=image_key, name=self.logger.name, prefix='Loaded Image') if self.debug else None,
             # Crop the non-empty part of the image
             t.StaticCompose([
                 mt.CropForegroundd(keys=image_key + mask_key + crop_roi_key, source_key=image_key[0], allow_smaller=True),
                 # DEBUGGING: Log image shape after cropping the foreground
-                t.LogShaped(keys=image_key, name=self.logger.name, prefix='Cropped Foreground Image', enabled=self.debug),
+                t.LogShaped(keys=image_key, name=self.logger.name, prefix='Cropped Foreground Image') if self.debug else None,
             ]),
             # Crop the ROI (Liver and its surrounding area) if provided
             t.StaticCompose([
@@ -95,7 +95,7 @@ class TriALSSegTrainDataLoader(TriALSBaseDataLoader):
                                    margin=self.cfg.preprocess.crop_roi_margin or 0, allow_smaller=True),
                 mt.DeleteItemsd(keys=crop_roi_key), # Memory cleanup
                 # DEBUGGING: Log image shape after cropping ROI
-                t.LogShaped(keys=image_key, name=self.logger.name, prefix='Cropped ROI Image', enabled=self.debug),
+                t.LogShaped(keys=image_key, name=self.logger.name, prefix='Cropped ROI Image') if self.debug else None,
             ]) if self.cfg.preprocess.crop_roi else None,
             # Find positions having the criteria as foreground and background
             t.StaticCompose([
@@ -111,9 +111,8 @@ class TriALSSegTrainDataLoader(TriALSBaseDataLoader):
                 # DEBUGGING: Log the foreground and background indices shapes
                 t.LogShaped(
                     keys=['mask_fg_indices', 'mask_bg_indices'], name=self.logger.name,
-                    prefix=['Foreground Indices', 'Background Indices'], include_filename=False,
-                    enabled=self.debug
-                )
+                    prefix=['Foreground Indices', 'Background Indices'], include_filename=False
+                ) if self.debug else None
             ]),
             # Random patch sampling
             t.RandomPatchd(
@@ -148,7 +147,7 @@ class TriALSSegEvalDataLoader(TriALSBaseDataLoader):
 
         transforms = [
             # DEBUGGING: Log image path
-            t.LogFileNamed(keys=image_key, name=self.logger.name, prefix='Loading Image', enabled=self.debug),
+            t.LogFileNamed(keys=image_key, name=self.logger.name, prefix='Loading Image') if self.debug else None,
             t.DefaultInitTransformsd(
                 keys=image_key + mask_key + crop_roi_key,
                 label_keys=mask_key + crop_roi_key,
@@ -163,7 +162,7 @@ class TriALSSegEvalDataLoader(TriALSBaseDataLoader):
             # Make sure the masks are binary
             mt.AsDiscreted(keys=mask_key + crop_roi_key, threshold=0.5),
             # DEBUGGING: Log image shape after loading
-            t.LogShaped(keys=image_key, name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
+            t.LogShaped(keys=image_key, name=self.logger.name, prefix='Loaded Image') if self.debug else None,
             # Crop the non-empty part of the image
             mt.CropForegroundd(keys=image_key + mask_key + crop_roi_key, source_key=image_key[0], allow_smaller=True),
             # Crop the ROI (Pancreas and its surrounding area) if provided

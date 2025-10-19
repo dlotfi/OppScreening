@@ -7,14 +7,14 @@ import torch
 from monai.config import KeysCollection
 from monai.data import MetaTensor
 from monai.transforms.compose import execute_compose
-from monai.utils import ensure_tuple, ImageMetaKey, ensure_tuple_rep, convert_data_type, PostFix, GridSampleMode
+from monai.utils import ensure_tuple, ImageMetaKey, ensure_tuple_rep, PostFix
 import numpy as np
 from monai.transforms.utils import compute_divisible_spatial_size
 
 from utils import is_main_process, get_filename_from_meta
 
 
-class StaticCompose(mt.Transform):
+class StaticCompose(mt.InvertibleTransform):
     """
     A lightweight, non-randomizable compose of transforms.
     Executes contained transforms in order using MONAI's execute_compose helper.
@@ -59,6 +59,46 @@ class StaticCompose(mt.Transform):
             threading=threading,
             log_stats=self.log_stats,
         )
+
+    def flatten(self):
+        """Return a Composition with a simple list of transforms, as opposed to any nested Compositions.
+
+        e.g., `t1 = StaticCompose([x, x, x, x, StaticCompose([StaticCompose([x, x]), x, x])]).flatten()`
+        will result in the equivalent of `t1 = StaticCompose([x, x, x, x, x, x, x, x])`.
+
+        """
+        new_transforms = []
+        for t in self.transforms:
+            if type(t) is StaticCompose:  # nopep8
+                new_transforms += t.flatten().transforms
+            else:
+                new_transforms.append(t)
+        return StaticCompose(new_transforms)
+
+    def inverse(self, data):
+        self._raise_if_not_invertible(data)
+        invertible_transforms = [t for t in self.flatten().transforms if isinstance(t, mt.InvertibleTransform)]
+        # loop backwards over transforms
+        for t in reversed(invertible_transforms):
+            data = mt.apply_transform(
+                t.inverse, data, lazy=False, log_stats=self.log_stats
+            )
+        return data
+
+    @staticmethod
+    def _raise_if_not_invertible(data):
+        from monai.transforms.utils import TraceStatusKeys, has_status_keys
+
+        invertible, reasons = has_status_keys(
+            data, TraceStatusKeys.PENDING_DURING_APPLY, "Pending operations while applying an operation"
+        )
+
+        if invertible is False:
+            if reasons is not None:
+                reason_text = "\n".join(reasons)
+                raise RuntimeError(f"Unable to run inverse on 'data' for the following reasons:\n{reason_text}")
+            else:
+                raise RuntimeError("Unable to run inverse on 'data'; no reason logged in trace data")
 
 
 class DefaultInitTransformsd(StaticCompose):
@@ -119,7 +159,7 @@ class DefaultInitTransformsd(StaticCompose):
                 keys=label_keys, dtype=labels_dtype
             ) if label_keys else None,
         ]
-        super().__init__(transforms, log_stats)       
+        super().__init__(transforms, log_stats)
 
 
 class DefaultFinalTransformsd(StaticCompose):
@@ -127,8 +167,7 @@ class DefaultFinalTransformsd(StaticCompose):
         keys = ensure_tuple(keys)
         transforms = [
             mt.SelectItemsd(keys=keys) if cleanup_keys else None,
-            mt.EnsureTyped(keys=keys) if cleanup_keys else EnsureTypeAll(),
-            mt.ToTensord(keys=keys),
+            mt.EnsureTyped(keys=keys, track_meta=True) if cleanup_keys else EnsureTypeAll(track_meta=True),
         ]
         super().__init__(transforms)
 
@@ -412,19 +451,14 @@ class LogShaped(mt.DataStatsd):
         keys: KeysCollection of the data to be logged.
         include_filename: Whether to include the filename in the log.
         prefix: A prefix string to be printed with the statistics.
-        enabled: If False, this transform is a no-op.
     """
     def __init__(
         self,
         name: str,
         keys: KeysCollection,
         include_filename: bool = True,
-        prefix: str | Sequence[str] = "Data",
-        enabled: bool = True,
+        prefix: str | Sequence[str] = "Data"
     ):
-        self.enabled = enabled
-        if not self.enabled:
-            return
         super().__init__(
             keys=keys,
             name=name,
@@ -435,11 +469,6 @@ class LogShaped(mt.DataStatsd):
             data_value=False,
             additional_info=LogFileNamed.filename_from_meta if include_filename else None,
         )
-
-    def __call__(self, data):
-        if not self.enabled:
-            return data
-        return super().__call__(data)
 
 
 class LogFileNamed(mt.DataStatsd):
@@ -454,19 +483,14 @@ class LogFileNamed(mt.DataStatsd):
             - True: extract filename from MetaTensor metadata (after loading).
             - "Auto": if item is a string use it; else try metadata;
         prefix: A prefix string printed with the log.
-        enabled: If False, this transform is a no-op.
     """
     def __init__(
         self,
         name: str,
         keys: KeysCollection,
         use_meta: bool | str = "Auto",
-        prefix: str | Sequence[str] = "Data",
-        enabled: bool = True,
+        prefix: str | Sequence[str] = "Data"
     ):
-        self.enabled = enabled
-        if not self.enabled:
-            return
         if isinstance(use_meta, str) and use_meta.lower() == "auto":
             data_value = False
             additional_info = self.filename_auto
@@ -498,11 +522,6 @@ class LogFileNamed(mt.DataStatsd):
         if isinstance(data_item, str):
             return data_item
         return LogFileNamed.filename_from_meta(data_item)
-
-    def __call__(self, data):
-        if not self.enabled:
-            return data
-        return super().__call__(data)
 
 
 class MergeChannelsd(mt.LabelToMaskd):

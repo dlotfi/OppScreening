@@ -184,7 +184,7 @@ def ensure_sequence(data):
 
 def name_with_key_formatter(metadict: dict, *args):
     subject = get_filename_from_meta(metadict)
-    key_name = metadict["key"]
+    key_name = metadict.get("key", None)
     return {"subject": f"{subject}", "idx": key_name}
 
 

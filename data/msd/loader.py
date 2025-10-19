@@ -1,15 +1,11 @@
 import os
 from abc import ABC
 
-import pandas as pd
 import monai.transforms as mt
-import torch
 from monai.data import load_decathlon_datalist
 
 import data.transforms as t
-from data.augmentations import Augmentationsd
 from data.loader import PartitionedDataLoader
-from utils import ensure_sequence
 
 
 class MedicalDecathlonBaseDataLoader(PartitionedDataLoader, ABC):
@@ -65,7 +61,7 @@ class MedicalDecathlonSegEvalDataLoader(MedicalDecathlonBaseDataLoader):
 
         transforms = [
             # DEBUGGING: Log image path
-            t.LogFileNamed(keys=image_key, name=self.logger.name, prefix='Loading Image', enabled=self.debug),
+            t.LogFileNamed(keys=image_key, name=self.logger.name, prefix='Loading Image') if self.debug else None,
             t.DefaultInitTransformsd(
                 keys=image_key + mask_key,
                 label_keys=mask_key,
@@ -78,7 +74,7 @@ class MedicalDecathlonSegEvalDataLoader(MedicalDecathlonBaseDataLoader):
                 log_stats=self.logger.name if self.debug else False
             ),
             # DEBUGGING: Log image shape after loading
-            t.LogShaped(keys=image_key, name=self.logger.name, prefix='Loaded Image', enabled=self.debug),
+            t.LogShaped(keys=image_key, name=self.logger.name, prefix='Loaded Image') if self.debug else None,
             # Crop the non-empty part of the image
             mt.CropForegroundd(keys=image_key + mask_key, source_key=image_key[0], allow_smaller=True),
             # Pad if smaller than min_size

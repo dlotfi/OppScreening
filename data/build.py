@@ -46,7 +46,7 @@ def get_eval_loader(cfg, logger, device, debug, **kwargs):
         loader = TriALSSegEvalDataLoader(cfg, logger, debug, **kwargs)
     elif cfg.dataset.name == "PanTS" and cfg.task == "Segmentation":
         loader = PanTSSegEvalDataLoader(cfg, logger, debug, **kwargs)
-    elif cfg.dataset.name == "MedicalSegmentationDecathlon" and cfg.task == "Segmentation":
+    elif cfg.dataset.name == "Medical_Decathlon" and cfg.task == "Segmentation":
         loader = MedicalDecathlonSegEvalDataLoader(cfg, logger, debug, **kwargs)
     if loader is not None:
         return CudaPrefetcher(loader, device) if cfg.eval.prefetch_data else loader
