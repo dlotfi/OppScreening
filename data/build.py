@@ -9,45 +9,45 @@ from .shenzhen.loader_multi import ShenzhenSegMultiLabelTrainDataLoader, Shenzhe
 from .trials.loader import TriALSSegEvalDataLoader, TriALSSegTrainDataLoader
 
 
-def get_train_loader(cfg, logger, seed, device, debug, **kwargs):
+def get_train_loader(cfg, logger, seed, device, debug):
     cfg = Config(cfg)
     loader = None
     if cfg.dataset.name == "Shenzhen_Hospital_Dynamic":
         if cfg.task == "Classification":
-            loader = ShenzhenClsTrainDataLoaderDyn(cfg, logger, seed, debug, **kwargs)
+            loader = ShenzhenClsTrainDataLoaderDyn(cfg, logger, seed, debug)
         elif cfg.task == "Segmentation":
-            loader = ShenzhenSegTrainDataLoaderDyn(cfg, logger, seed, debug, **kwargs)
-    elif cfg.dataset.name == "Shenzhen_Hospital_MultiLabel" and cfg.task in {"Segmentation", "GAN"}:
-            loader = ShenzhenSegMultiLabelTrainDataLoader(cfg, logger, seed, debug, **kwargs)
+            loader = ShenzhenSegTrainDataLoaderDyn(cfg, logger, seed, debug)
+    elif cfg.dataset.name == "Shenzhen_Hospital_MultiLabel" and cfg.task in {"Segmentation", "Pix2Pix", "TumorGAN"}:
+            loader = ShenzhenSegMultiLabelTrainDataLoader(cfg, logger, seed, debug)
     elif cfg.dataset.name == "Shenzhen_Hospital" and cfg.task == "Segmentation":
-            loader = ShenzhenSegTrainDataLoader(cfg, logger, seed, debug, **kwargs)
+            loader = ShenzhenSegTrainDataLoader(cfg, logger, seed, debug)
     elif cfg.dataset.name == "TriALS" and cfg.task == "Segmentation":
-        loader = TriALSSegTrainDataLoader(cfg, logger, seed, debug, **kwargs)
-    elif cfg.dataset.name == "PanTS" and cfg.task == "Segmentation":
-        loader = PanTSSegTrainDataLoader(cfg, logger, seed, debug, **kwargs)
+        loader = TriALSSegTrainDataLoader(cfg, logger, seed, debug)
+    elif cfg.dataset.name == "PanTS" and cfg.task in {"Segmentation", "Pix2Pix", "TumorGAN"}:
+        loader = PanTSSegTrainDataLoader(cfg, logger, seed, debug)
     if loader is not None:
         return CudaPrefetcher(loader, device) if cfg.train.prefetch_data else loader
     raise ValueError(f"Unsupported task: {cfg.task} or dataset: {cfg.dataset.name}. ")
 
 
-def get_eval_loader(cfg, logger, device, debug, **kwargs):
+def get_eval_loader(cfg, logger, device, debug, keep_meta=False):
     cfg = Config(cfg)
     loader = None
     if cfg.dataset.name == "Shenzhen_Hospital_Dynamic":
         if cfg.task == "Classification":
-            loader = ShenzhenClsEvalDataLoaderDyn(cfg, logger, debug, **kwargs)
+            loader = ShenzhenClsEvalDataLoaderDyn(cfg, logger, debug, keep_meta)
         elif cfg.task == "Segmentation":
-            loader = ShenzhenSegEvalDataLoaderDyn(cfg, logger, debug, **kwargs)
-    elif cfg.dataset.name == "Shenzhen_Hospital_MultiLabel" and cfg.task in {"Segmentation", "GAN"}:
-            loader = ShenzhenSegMultiLabelEvalDataLoader(cfg, logger, debug, **kwargs)
+            loader = ShenzhenSegEvalDataLoaderDyn(cfg, logger, debug, keep_meta)
+    elif cfg.dataset.name == "Shenzhen_Hospital_MultiLabel" and cfg.task in {"Segmentation", "Pix2Pix", "TumorGAN"}:
+            loader = ShenzhenSegMultiLabelEvalDataLoader(cfg, logger, debug, keep_meta)
     elif cfg.dataset.name == "Shenzhen_Hospital" and cfg.task == "Segmentation":
-            loader = ShenzhenSegEvalDataLoader(cfg, logger, debug, **kwargs)
+            loader = ShenzhenSegEvalDataLoader(cfg, logger, debug, keep_meta)
     elif cfg.dataset.name == "TriALS" and cfg.task == "Segmentation":
-        loader = TriALSSegEvalDataLoader(cfg, logger, debug, **kwargs)
-    elif cfg.dataset.name == "PanTS" and cfg.task == "Segmentation":
-        loader = PanTSSegEvalDataLoader(cfg, logger, debug, **kwargs)
+        loader = TriALSSegEvalDataLoader(cfg, logger, debug, keep_meta)
+    elif cfg.dataset.name == "PanTS" and cfg.task in {"Segmentation", "Pix2Pix", "TumorGAN"}:
+        loader = PanTSSegEvalDataLoader(cfg, logger, debug, keep_meta)
     elif cfg.dataset.name == "Medical_Decathlon" and cfg.task == "Segmentation":
-        loader = MedicalDecathlonSegEvalDataLoader(cfg, logger, debug, **kwargs)
+        loader = MedicalDecathlonSegEvalDataLoader(cfg, logger, debug, keep_meta)
     if loader is not None:
         return CudaPrefetcher(loader, device) if cfg.eval.prefetch_data else loader
     raise ValueError(f"Unsupported task: {cfg.task} or dataset: {cfg.dataset.name}. ")

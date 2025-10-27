@@ -99,6 +99,8 @@ class OutputTransition(nn.Module):
 
         super(OutputTransition, self).__init__()
         self.final_conv = nn.Conv3d(inChans, n_labels, kernel_size=1)
+        # self.final_conv = nn.Conv3d(inChans, n_labels, kernel_size=3, stride=1, padding=1)
+        # self.final_conv = nn.Conv3d(inChans, n_labels, kernel_size=7, stride=1, padding=3)
         # self.sigmoid = nn.Sigmoid()
 
     def forward(self, x):
@@ -110,8 +112,9 @@ class OutputTransition(nn.Module):
 class UNet3D(nn.Module):
     # the number of convolutions in each layer corresponds
     # to what is in the actual prototxt, not the intent
-    def __init__(self, in_channels=1, n_class=1, act='relu'):
+    def __init__(self, in_channels=1, out_channels=1, act='relu', feats_output=False):
         super(UNet3D, self).__init__()
+        self.feats_output = feats_output
 
         self.down_tr64 = DownTransition(in_channels,0,act)
         self.down_tr128 = DownTransition(64,1,act)
@@ -121,7 +124,8 @@ class UNet3D(nn.Module):
         self.up_tr256 = UpTransition(512, 512,2,act)
         self.up_tr128 = UpTransition(256,256, 1,act)
         self.up_tr64 = UpTransition(128,128,0,act)
-        # self.out_tr = OutputTransition(64, n_class)
+        if not self.feats_output:
+            self.out_tr = OutputTransition(64, out_channels)
 
     def forward(self, x):
         self.out64, self.skip_out64 = self.down_tr64(x)
@@ -132,10 +136,13 @@ class UNet3D(nn.Module):
         self.out_up_256 = self.up_tr256(self.out512,self.skip_out256)
         self.out_up_128 = self.up_tr128(self.out_up_256, self.skip_out128)
         self.out_up_64 = self.up_tr64(self.out_up_128, self.skip_out64)
-        # self.out = self.out_tr(self.out_up_64)
 
-        # return self.out
-        return self.out512, self.out_up_64
+        if self.feats_output:
+            return self.out512, self.out_up_64
+
+        self.out = self.out_tr(self.out_up_64)
+        # self.out = F.interpolate(self.out, size=x.size()[2:], mode='trilinear')
+        return self.out
 
     # def load_weights(self, weights):
     #     model_dict = weights["net"]

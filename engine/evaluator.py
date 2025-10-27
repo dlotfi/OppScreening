@@ -8,7 +8,7 @@ import torch
 from data import get_eval_loader
 from models import build_model, create_ddp_model
 from losses import build_loss
-from metrics import MetricBase, CumulativeMetricWrapper
+from metrics import MetricBase, CumulativeIterationMetricWrapper
 from utils import get_torch_device, setup_logger, set_deterministic, NameValuePair, Config, PBar
 from .checkpoint import CheckpointSaver
 
@@ -58,21 +58,16 @@ class DefaultEvaluator:
 
     @classmethod
     def build_eval_loader(cls, cfg, logger, device, debug):
-        return get_eval_loader(cfg, logger, device, debug)
+        return get_eval_loader(cfg, logger, device, debug, keep_meta=True)
 
     @classmethod
     def build_model(cls, cfg):
         return build_model(cfg.model, cfg.deterministic_algorithms)
 
     @classmethod
-    def build_loss(cls, cfg):
-        return build_loss(cfg.loss, cfg.deterministic_algorithms)
-
-    @classmethod
     def build_metrics(cls, cfg, category_names) -> List[MetricBase]:
-        return [
-            CumulativeMetricWrapper(LossMetric(cls.build_loss(cfg)), name="Loss")
-        ]
+        loss = build_loss(cfg.eval.loss, cfg.deterministic_algorithms)
+        return [CumulativeIterationMetricWrapper(LossMetric(loss), name="Loss")]
 
     def get_main_metric_name_value(self, metrics_data) -> NameValuePair:
         main_metric = self.metrics[0]
@@ -80,6 +75,7 @@ class DefaultEvaluator:
 
     @torch.no_grad()
     def evaluate_batch(self, batch_data):
+        self.model.eval()
         images = batch_data['image'].to(self.device)
         labels = batch_data['label'].to(self.device)
         with torch.amp.autocast(self.device.type):
@@ -92,7 +88,6 @@ class DefaultEvaluator:
     @torch.no_grad()
     def evaluate(self):
         self.logger.info(f"Start Evaluation ...")
-        self.model.eval()
         start = time.time()
         for batch_data in PBar(self.eval_loader, desc="Evaluate", suppressed=self.no_progress):
             self.evaluate_batch(batch_data)

@@ -1,0 +1,491 @@
+import random
+from typing import Sequence
+from functools import partial
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+from monai.inferers import sliding_window_inference
+from monai.metrics import DiceMetric
+from monai.transforms import AsDiscrete
+from monai.utils.enums import MetricReduction
+from monai.data import decollate_batch
+from torch import nn
+
+from utils import Config
+from .utils import get_predefined_texture, synthesize_tumor, vol_gaussian_blur
+
+
+class TGAN(nn.Module):
+    def __init__(self, cfg, logger,
+                 netG, netD, netSeg,
+                 mask_mapping: Sequence[int] | None = None,
+                 seg_mapping: Sequence[int] | None = None,
+                 seg_multi_label: bool = False,
+                 qc_threshold: float = 0.7):
+        super(TGAN, self).__init__()
+        self.cfg = Config(cfg)
+        self.logger = logger
+        self.mask_mapping = mask_mapping
+        self.seg_mapping = seg_mapping
+        self.seg_multi_label = seg_multi_label
+        self.qc_threshold = qc_threshold
+
+        self.netG = netG
+        self.model_infererG = partial(
+            sliding_window_inference,
+            roi_size=self.cfg.eval.sw_patch_size,
+            sw_batch_size=self.cfg.eval.sw_batch_size,
+            predictor=self.netG,
+            overlap=self.cfg.eval.sw_overlap,
+        )
+        self.netD = netD
+        self.netSeg = netSeg
+        if self.netSeg is not None:
+            self.netSeg.eval()
+            # freeze netSeg parameters
+            for param in self.netSeg.parameters():
+                param.requires_grad = False
+            self.model_infererSeg = partial(
+                sliding_window_inference,
+                roi_size=self.cfg.eval.sw_patch_size,
+                sw_batch_size=self.cfg.eval.sw_batch_size,
+                predictor=self.netSeg,
+                overlap=self.cfg.eval.sw_overlap,
+            )
+
+        # defined by CVPR 2023 paper
+        self.textures = []
+        # sigma_as = [3, 6, 9, 12, 15]
+        # sigma_bs = [4, 7]
+        sigma_as = [3]
+        sigma_bs = [4]
+        predefined_texture_shape = tuple(self.cfg.preprocess.predefined_texture_shape or (420, 300, 320))
+        self.logger.info("Begin generate predefined texture.")
+        for sigma_a in sigma_as:
+            for sigma_b in sigma_bs:
+                texture = get_predefined_texture(predefined_texture_shape, sigma_a, sigma_b)
+                self.textures.append(texture)
+        self.logger.info("All predefined texture have generated.")
+
+    def forward(self, image, label, mode):
+        label = self._adapt_mask(label)
+
+        if mode == "losses_G":
+            self.netG.train()
+            self.netD.eval()
+
+            # 1. Generate difference
+            difference = self.netG(image)
+            # difference = F.sigmoid(difference)
+            difference = F.tanh(difference)
+
+            # # trans_label: organ 1, tumor 2
+            trans_label = self._trans_label(label)
+            # fake_label: organ 1, real tumor 2, fake tumor 3
+            fake_image, fake_label = self._synthesize(image, trans_label, difference)
+
+            # 2. Discriminator: fake_tumor or real_tumor
+            fake_loss = self._compute_fake_loss(fake_image, fake_label)
+
+            # 3. Segmentation for Discriminator
+            seg_loss, dices_acc = self._compute_discri_loss(fake_image, fake_label)
+
+            with torch.no_grad():
+                seg_logits = self.model_infererSeg(fake_image)
+                _, _, proportions = self._turing_test(image, label, fake_image, fake_label, seg_logits)
+                dice_acc = torch.nanmean(dices_acc)
+                proportion = torch.nanmean(proportions)
+
+            return fake_loss, seg_loss, dice_acc, proportion
+
+        if mode == "losses_D":
+            self.netD.train()
+            self.netG.eval()
+
+            # 1. Generate fake tumor, without gradients
+            with torch.no_grad():
+                difference = self.netG(image)
+                # difference = F.sigmoid(difference)
+                difference = F.tanh(difference)
+                # Use organ/tumor mapping for synthesis, same as other modes
+                trans_label = self._trans_label(label)
+                fake_image, fake_label = self._synthesize(image, trans_label, difference)
+
+            loss_D = self._compute_fake_loss(fake_image, fake_label, mode)
+            return loss_D
+
+        if mode == "generate":
+            self.netG.eval()
+            with torch.no_grad():
+                difference = self.model_infererG(image)
+                # difference = F.sigmoid(difference)
+                difference = F.tanh(difference)
+                # # trans_label: organ 1, tumor 2
+                trans_label = self._trans_label(label)
+                # fake_label: organ 1, real tumor 2, fake tumor 3
+                fake_image, fake_label = self._synthesize(image, trans_label, difference)
+
+                if self.model_infererSeg is None:
+                    return fake_image, fake_label, None, None, None, None, None
+
+                # We want to merge the segmentation results to select the tumors that passing the Turing test
+                seg_logits = self.model_infererSeg(fake_image)
+                new_image, new_label, proportions = self._turing_test(image, label, fake_image, fake_label, seg_logits)
+
+                # Calculate Dice ACC of the generated tumors for monitoring
+                dices_acc = self._compute_dices_acc(seg_logits, fake_label)
+
+            return fake_image, fake_label, new_image, new_label, seg_logits, dices_acc, proportions
+
+        raise ValueError(f"Unsupported mode: {mode}")
+
+    def _synthesize(self, image, label, difference=None):
+        b, _, x, y, z = label.size()
+        new_images, new_labels = [], []
+        for i in range(b):
+            img = image[i, 0, :, :, :].clone()
+            lab = label[i, 0, :, :, :].clone()
+            # diff = difference[i, 0, :, :, :] if difference is not None else None
+            if difference is not None:
+                difference = self._trans_diff(difference, label)
+                diff = difference[i, 0, :, :, :]
+                diff = vol_gaussian_blur(diff)
+            else:
+                diff = None
+
+            # random select tumor types
+            tumor_types = ['tiny', 'small', 'medium', 'large']
+            tumor_prob = [0.25, 0.25, 0.25, 0.25]
+            tumor_prob = np.array(tumor_prob)
+            tumor_type = np.random.choice(tumor_types, p=tumor_prob.ravel())
+
+            texture = random.choice(self.textures)
+            img, lab = synthesize_tumor(volume_scan=img, mask_scan=lab, tumor_type=tumor_type, texture=texture, num_tumor=1, difference=diff)
+
+            new_images.append(img.unsqueeze(0).unsqueeze(0))
+            new_labels.append(lab.unsqueeze(0).unsqueeze(0))
+
+        new_images = torch.concat(new_images, dim=0).to(device=image.device)
+        new_labels = torch.concat(new_labels, dim=0).to(device=label.device)
+
+        return new_images, new_labels
+
+    def _compute_fake_loss(self, fake_image, fake_label, mode='losses_G'):
+        logits = self.netD(fake_image)
+        logits = F.softmax(logits, dim=1)
+        # 3 channels: 0, background. 1, real tumor. 2, fake tumor
+        real_tumor_logit = logits[:, 1, :, :, :].unsqueeze(1)
+        fake_tumor_logit = logits[:, 2, :, :, :].unsqueeze(1)
+
+        fake_tumor_mask = fake_label.clone()
+        fake_tumor_mask[fake_label != 3] = 0
+        fake_tumor_mask[fake_label == 3] = 1
+
+        real_tumor_mask = fake_label.clone()
+        real_tumor_mask[fake_label != 2] = 0
+        real_tumor_mask[fake_label == 2] = 1
+
+        if mode == 'losses_G':
+            # we want the real_tumor_logit to 1 when fake tumor: recognize fake tumor as real tumor
+            loss = (real_tumor_logit * fake_tumor_mask).sum() / (fake_tumor_mask.sum() + 1e-6)
+            # loss = - torch.log(loss + 1e-6)
+            loss = (1 - loss)
+
+        else:
+            # mode == 'losses_D'
+            # we want the fake_tumor_logit to 1 when fake tumor
+            loss_fake = (fake_tumor_logit * fake_tumor_mask).sum() / (fake_tumor_mask.sum() + 1e-6)
+            # loss_fake = - torch.log(loss_fake + 1e-6)
+            loss_fake = 1 - loss_fake
+
+            # we want the real_tumor_logit to 1 when real tumor
+            loss_real = (real_tumor_logit * real_tumor_mask).sum() / (real_tumor_mask.sum() + 1e-6)
+            # loss_real = - torch.log(loss_real + 1e-6)
+            loss_real = 1 - loss_real
+
+            loss = (loss_real + loss_fake)/2
+            loss = loss
+
+        return loss
+
+    def _compute_discri_loss(self, fake_image, fake_label):
+        # disciminate with seg
+        seg_logits = self.netSeg(fake_image)
+        # actually seg_logits is seg_probs, but I didn't change the name to keep consistent with the original code
+        seg_logits = self._adapt_seg_probs(seg_logits)
+
+        # # Fake tumor mask
+        fake_tumor_mask = fake_label.clone()
+        fake_tumor_mask[fake_label != 3] = 0
+        fake_tumor_mask[fake_label == 3] = 1
+
+        # compute seg loss
+        # label: liver: 1, liver tumor: 2, pancreas: 3, pancreas tumor: 4, kidney: 5, kidney tumor: 6
+        tumor_logit = seg_logits[:, 2, :, :, :] + seg_logits[:, 4, :, :, :] + seg_logits[:, 6, :, :, :]
+        tumor_logit = tumor_logit.unsqueeze(1)
+        tumor_logit = (tumor_logit * fake_tumor_mask).sum() / (fake_tumor_mask.sum() + 1e-6)
+        # loss = - torch.log(tumor_logit + 1e-6)
+        loss = 1 - tumor_logit
+
+        # Calculate Dice ACC of the generated tumors for monitoring
+        dices_acc = self._compute_dices_acc(seg_logits, fake_label)
+
+        return loss, dices_acc
+
+    @staticmethod
+    @torch.no_grad()
+    def _compute_dices_acc(logits, fake_label):
+        # seg logits 7 channels: liver: 1, liver tumor: 2, pancreas: 3, pancreas tumor: 4, kidney: 5, kidney tumor: 6
+        segs = logits.argmax(1).unsqueeze(1)
+        segs = TGAN._trans_label(segs)
+        # segs: organ 1, tumor 2
+
+        # # tumor label
+        tumor_label = fake_label.clone()
+        # tumor_label[fake_label != 3] = 0
+        # tumor_label[fake_label == 3] = 2
+        tumor_label[fake_label < 2] = 0
+        tumor_label[fake_label >= 2] = 2
+
+        acc_func = DiceMetric(include_background=False, reduction=MetricReduction.NONE, get_not_nans=True)
+        post_label = AsDiscrete(to_onehot=3)
+        post_pred = AsDiscrete(argmax=False, to_onehot=3)
+
+        val_labels_list = decollate_batch(tumor_label)
+        val_labels_convert = [post_label(val_label_tensor) for val_label_tensor in val_labels_list]
+
+        val_outputs_list = decollate_batch(segs)
+        val_output_convert = [post_pred(val_pred_tensor) for val_pred_tensor in val_outputs_list]
+
+        acc_func.reset()
+        acc_func(y_pred=val_output_convert, y=val_labels_convert)
+        acc, not_nans = acc_func.aggregate()
+
+        # Class index 0 is organ, and class index 1 is tumor.
+        # We return the dice for the tumor class for each image in the batch.
+        return acc[:, 1]
+
+    @torch.no_grad()
+    def _turing_test(self, image, label, fake_image, fake_label, seg_logits):
+        # seg logits 7 channels: liver: 1, liver tumor: 2, pancreas: 3, pancreas tumor: 4, kidney: 5, kidney tumor: 6
+        # seg -> organ/tumor prediction
+        pred = seg_logits.argmax(1, keepdim=True)
+        pred = TGAN._trans_label(pred)
+
+        pred_tumor = (pred == 2)
+        fake_tumor_mask = (fake_label == 3)
+
+        # per-sample proportions
+        b = fake_label.size(0)
+        pass_volume = (fake_tumor_mask & pred_tumor).flatten(1).sum(dim=1).float()
+        fake_volume = fake_tumor_mask.flatten(1).sum(dim=1).float().clamp_min(1e-6)
+        proportions = pass_volume / fake_volume  # shape: (B,)
+
+        # The fake tumors that passed the Turing test !!!
+        pass_mask = (proportions > self.qc_threshold).view(b, 1, 1, 1, 1)
+
+        trans_back_label = self._trans_label_back(label, fake_label)
+        new_image = torch.where(pass_mask, fake_image, image)
+        new_label = torch.where(pass_mask, trans_back_label, label)
+        return new_image, new_label, proportions
+
+    @staticmethod
+    def _trans_label(label):
+        # label: liver: 1, liver tumor: 2, pancreas: 3, pancreas tumor: 4, kidney: 5, kidney tumor: 6
+        trans_label = label.clone()
+        trans_label[label == 3] = 1
+        trans_label[label == 5] = 1
+
+        trans_label[label == 4] = 2
+        trans_label[label == 6] = 2
+        # trans_label: organ 1, tumor 2
+        return trans_label
+
+    @staticmethod
+    def _trans_label_back(label, fake_label):
+        # if class is 3, normal. if class is 7, as follows:
+        # label: liver: 1, liver tumor: 2, pancreas: 3, pancreas tumor: 4, kidney: 5, kidney tumor: 6
+        # fake_label: organ 1, real tumor 2, fake tumor 3
+        # we want to trans the fake tumor to real tumor
+        trans_label = label.clone()
+
+        # fake tumor mask, if fake tumor mask, label add 1 --> from organ to tumor, e.g., kidney 5 --> kidney tumor 6
+        fake_tumor_mask = fake_label.clone()
+        fake_tumor_mask[fake_label == 3] = 1
+        fake_tumor_mask[fake_label != 3] = 0
+
+        trans_label = trans_label + 1
+        output_label = trans_label * fake_tumor_mask + label * (1 - fake_tumor_mask)
+        # label: liver: 1, liver tumor: 2, pancreas: 3, pancreas tumor: 4, kidney: 5, kidney tumor: 6
+        return output_label
+
+    @staticmethod
+    def _trans_diff(difference, label):
+        # Select what kind of tumors for generation: liver, panc, or kidney
+        label_one_hot = TGAN._one_hot(label, nclass=7)
+        lab = torch.concat([label_one_hot[:, 1, :, :, :].unsqueeze(1), label_one_hot[:, 3, :, :, :].unsqueeze(1), label_one_hot[:, 5, :, :, :].unsqueeze(1)], dim=1)
+        diff = (difference*lab).sum(1).unsqueeze(1)
+        return diff
+
+    @staticmethod
+    def _one_hot(label, nclass=7):
+        b, _, x, y, z = label.size()
+        label_cp = label.clone()
+
+        label_cp[label > nclass] = nclass
+        label_cp = label_cp.view(b, 1, x*y*z)
+
+        mask = torch.zeros(b, nclass+1, x*y*z).to(label.device)
+        mask = mask.scatter_(1, label_cp.long(), 1).view(b, nclass+1, x, y, z).float()
+        return mask[:, :-1, :, :, :]
+
+    def _adapt_seg_probs(self, seg_logits):
+        """
+        Map logits to TGAN's 7-channel probabilities:
+        0: background, 1: liver, 2: liver tumor, 3: pancreas, 4: pancreas tumor, 5: kidney, 6: kidney tumor
+
+        Returns:
+        - Tensor of shape (B, 7, ...), dtype=torch.float.
+        """
+        seg_probs = torch.sigmoid(seg_logits) if self.seg_multi_label else torch.softmax(seg_logits, dim=1)
+
+        if self.seg_mapping is None:
+            return seg_probs
+
+        assert seg_probs.size(1) == len(self.seg_mapping), "Length of mapping must equal number of channels"
+
+        b, c, *sp = seg_probs.shape
+        out = torch.zeros((b, 7, *sp), device=seg_probs.device, dtype=seg_probs.dtype)
+
+        # map input channels to target indices; accumulate in case of duplicates
+        for i, target in enumerate(self.seg_mapping):
+            out[:, target] = out[:, target] + seg_probs[:, i]
+
+        if self.seg_multi_label:
+            # resolve organ/tumor overlap: organ gets suppressed by its tumor
+            for organ_idx, tumor_idx in [(1, 2), (3, 4), (5, 6)]:
+                organ_p = out[:, organ_idx].clone()
+                tumor_p = out[:, tumor_idx].clone()
+                out[:, organ_idx] = organ_p * (1.0 - tumor_p)
+                out[:, tumor_idx] = tumor_p
+
+            # derive background if not provided
+            if 0 not in self.seg_mapping:
+                fg_sum = out[:, 1:].sum(dim=1, keepdim=True)
+                bg = torch.clamp(1.0 - fg_sum, min=0.0)
+                out[:, 0:1] = bg
+
+            # renormalize to a proper probability simplex
+            out = out / (out.sum(dim=1, keepdim=True) + 1e-6)
+        else:
+            # softmax case: ensure background if not provided
+            if 0 not in self.seg_mapping:
+                out[:, 0] = torch.clamp(1.0 - out[:, 1:].sum(dim=1), min=0.0, max=1.0)
+
+        return out
+
+    def _adapt_mask(self, mask: torch.Tensor) -> torch.Tensor:
+        """
+        Convert mask from data-loader to TGAN's single-channel 7-class labels:
+        0: background, 1: liver, 2: liver tumor, 3: pancreas, 4: pancreas tumor, 5: kidney, 6: kidney tumor
+
+        Modes:
+        - Single-channel (C == 1): treat values as source class ids; use mask_mapping as a lookup table.
+        - Multi-label (C > 1): each channel i maps to a target class id; later channels override earlier ones on overlap.
+
+        Returns:
+        - Tensor of shape (B, 1, ...), dtype=torch.uint8.
+        """
+        if self.mask_mapping is None:
+            return mask
+
+        b, c, *sp = mask.shape
+        out = torch.zeros((b, 1, *sp), device=mask.device, dtype=torch.uint8)
+
+        # Single-channel: integer class ids -> direct lookup with clamping
+        if c == 1:
+            src_ids = mask[:, 0].to(dtype=torch.uint8)
+            lookup_table = torch.as_tensor(self.mask_mapping, device=mask.device, dtype=torch.uint8)
+            src_ids = src_ids.clamp(min=0, max=lookup_table.numel() - 1)
+            out[:, 0] = lookup_table[src_ids]
+            return out
+
+        # Multi-label: one channel per source class
+        assert c == len(self.mask_mapping), "Length of mask_mapping must equal number of channels for multi-label input"
+
+        # Binarize channels for robust indexing
+        is_float = mask.dtype.is_floating_point
+        bin_mask = (mask > 0.5) if is_float else mask.bool()
+
+        # Get unique, sorted, non-negative target labels to process them in order
+        unique_targets = sorted([label for label in set(self.mask_mapping) if label >= 0])
+
+        for target in unique_targets:
+            # Find all source channel indices that map to the current target label
+            src_indices = [i for i, target_label in enumerate(self.mask_mapping) if target_label == target]
+            if not src_indices:
+                continue
+            # Combine masks from all corresponding source channels using a logical OR
+            combined_mask = bin_mask[:, src_indices].any(dim=1)
+            # Apply the target label. Later target labels will override earlier ones.
+            out[:, 0][combined_mask] = int(target)
+
+        return out
+
+    def load_weights(self, weights):
+        """
+        Load a checkpoint into TGAN by remapping keys between:
+          - 'module.net{G|D|Seg}.*'  (top-level DDP on TGAN)
+          - 'net{G|D|Seg}.module.*'  (inner DDP on submodules)
+          - 'net{G|D|Seg}.*'         (no DDP anywhere)
+        """
+        # 1) Extract a flat state_dict
+        source_state_dict = weights["state_dict"] if "state_dict" in weights else weights
+
+        # 2) Inspect current model layout
+        target_keys = list(self.state_dict().keys())
+        has_top_level_ddp = any(k.startswith("module.") for k in target_keys)
+        has_inner_ddp = {
+            "netG": any(k.startswith("netG.module.") or k.startswith("module.netG.module.") for k in target_keys),
+            "netD": any(k.startswith("netD.module.") or k.startswith("module.netD.module.") for k in target_keys),
+            "netSeg": any(k.startswith("netSeg.module.") or k.startswith("module.netSeg.module.") for k in target_keys),
+        }
+
+        def strip_top_level_module_prefix(key: str) -> str:
+            # Remove leading 'module.' if present in the checkpoint key
+            return key[7:] if key.startswith("module.") else key
+
+        def align_inner_ddp_prefix(key: str, submodule: str) -> str:
+            # Ensure inner '.module.' presence matches the current model for a given submodule
+            with_inner = f"{submodule}.module."
+            without_inner = f"{submodule}."
+            if has_inner_ddp[submodule]:
+                if key.startswith(without_inner) and not key.startswith(with_inner):
+                    return with_inner + key[len(without_inner):]
+            else:
+                if key.startswith(with_inner):
+                    return without_inner + key[len(with_inner):]
+            return key
+
+        # 3) Remap keys to current model layout
+        remapped_state_dict = {}
+        for key, value in source_state_dict.items():
+            new_key = strip_top_level_module_prefix(key)
+
+            # Keep only submodules belonging to TGAN
+            if not (new_key.startswith("netG.") or new_key.startswith("netD.") or new_key.startswith("netSeg.")):
+                continue
+
+            new_key = align_inner_ddp_prefix(new_key, "netG")
+            new_key = align_inner_ddp_prefix(new_key, "netD")
+            new_key = align_inner_ddp_prefix(new_key, "netSeg")
+
+            # Re-add top-level 'module.' if current TGAN is wrapped by DDP
+            if has_top_level_ddp and not new_key.startswith("module."):
+                new_key = "module." + new_key
+
+            remapped_state_dict[new_key] = value
+
+        # 4) Load with strict=True to catch any mismatches
+        self.load_state_dict(remapped_state_dict)

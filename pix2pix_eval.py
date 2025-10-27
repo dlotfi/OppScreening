@@ -3,32 +3,20 @@ import torch
 from monai.transforms import SaveImaged
 from monai.inferers import sliding_window_inference
 
-from data import get_eval_loader
 from engine import DefaultEvaluator, parse_args_and_launch
 from metrics import ImageQualityMetric
 from utils import name_with_key_formatter, load_config
 
 
-class GANEvaluator(DefaultEvaluator):
+class Pix2PixEvaluator(DefaultEvaluator):
     def __init__(self, cfg, **kwargs):
         super().__init__(cfg, **kwargs)
         self.category_names = self.eval_loader.category_names
-        self.num_classes = self.cfg.model.in_channels  # Number of input channels (e.g., segmentation masks)
-        # Expand single-logit binary model to 2 classes internally
-        if self.num_classes == 1:
-            self.num_classes = 2
-        assert self.num_classes == len(self.category_names["SEG"]), \
-            f"Number of classes ({self.num_classes}) does not match number of segmentation category names ({len(self.category_names['SEG'])})"
-
-    @classmethod
-    def build_eval_loader(cls, cfg, logger, device, debug):
-        return get_eval_loader(cfg, logger, device, debug, split=cfg.eval.split, keep_meta=True)
+        self.num_classes = len(self.category_names["SEG"])
 
     @classmethod
     def build_metrics(cls, cfg, category_names):
-        return [
-            ImageQualityMetric(name="ImageQuality")
-        ]
+        return [ImageQualityMetric(name="ImageQuality")]
 
     def _save_batch_results(self, batch_data, generated_images):
         output_dir = os.path.join(self.cfg.run_dir, "results")
@@ -83,13 +71,9 @@ class GANEvaluator(DefaultEvaluator):
 
     @torch.no_grad()
     def evaluate_batch(self, batch_data):
-        """
-        Evaluate a batch of data with GAN model using sliding-window inference.
-        """
+        self.model.eval()
         real_images = batch_data['image'].to(self.device)   # Reference real images
         masks = batch_data['mask'].to(self.device, dtype=real_images.dtype)          # Shape: (B, C, H, W, D)
-
-        self.model.eval()
 
         with torch.amp.autocast(self.device.type):
             # Sliding-window synthesis (patch-based generation with blending)
@@ -110,10 +94,9 @@ class GANEvaluator(DefaultEvaluator):
             self._save_batch_results(batch_data, generated_images)
 
 
-
 def main(args):
     cfg = load_config(args.config_file, args.opts)
-    evaluator = GANEvaluator(
+    evaluator = Pix2PixEvaluator(
         cfg, debug=args.debug, output_results=True, ckpt_path=args.ckpt_path, no_progress=args.no_progress)
     evaluator.logger.log_params(cfg, args)
     evaluator.evaluate()

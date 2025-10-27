@@ -5,6 +5,7 @@ class CudaPrefetcher:
     def __init__(self, loader, device):
         self.loader = loader
         self.dataset = loader.dataset  # to make dataset accessible
+        self.sampler = loader.sampler  # to make sampler accessible
         self.device = device
         self.stream = torch.cuda.Stream(device=self.device)
 

@@ -3,10 +3,10 @@ from typing import Sequence
 from monai.metrics import DiceMetric
 from monai.utils import Average, MetricReduction
 
-from .cumulative_metrics import CumulativeMetricUnreducedWrapper
+from .cumulative_metrics import UnreducedCumulativeIterationMetricWrapperBase
 
 
-class DiceScoreMetric(CumulativeMetricUnreducedWrapper):
+class DiceScoreMetric(UnreducedCumulativeIterationMetricWrapperBase):
     def __init__(self, name: str, category_names: Sequence[str],
                  include_background: bool = True):
         if not include_background:

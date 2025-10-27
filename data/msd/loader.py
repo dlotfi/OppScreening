@@ -52,8 +52,8 @@ class MedicalDecathlonBaseDataLoader(PartitionedDataLoader, ABC):
 
 
 class MedicalDecathlonSegEvalDataLoader(MedicalDecathlonBaseDataLoader):
-    def __init__(self, cfg, logger, debug=False, keep_meta=False, split="TEST"):
-        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=split)
+    def __init__(self, cfg, logger, debug=False, keep_meta=False):
+        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=cfg.eval.split or "TEST")
 
     def _get_transforms(self):
         image_key = ['image']

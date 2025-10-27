@@ -18,13 +18,15 @@ def build_optimizer(optim_cfg, params):
         return Adam(
             params,
             lr=optim_cfg.lr,
-            weight_decay=optim_cfg.weight_decay
+            weight_decay=optim_cfg.weight_decay or 0,
+            betas=tuple(optim_cfg.betas) if optim_cfg.betas is not None else (0.9, 0.999)
         )
     elif optim_name == 'adamw':
         return AdamW(
             params,
             lr=optim_cfg.lr,
-            weight_decay=optim_cfg.weight_decay
+            weight_decay=optim_cfg.weight_decay or 0,
+            betas=tuple(optim_cfg.betas) if optim_cfg.betas is not None else (0.9, 0.999)
         )
     else:
         raise ValueError(f'Optimizer {optim_cfg.name} not supported')

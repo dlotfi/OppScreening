@@ -5,10 +5,10 @@ from monai.metrics import ROCAUCMetric, ConfusionMatrixMetric
 from monai.utils import Average, MetricReduction
 
 from utils import NameValuePair
-from .cumulative_metrics import CumulativeMetricUnreducedWrapper
+from .cumulative_metrics import UnreducedCumulativeIterationMetricWrapperBase
 
 
-class AUROCMetric(CumulativeMetricUnreducedWrapper):
+class AUROCMetric(UnreducedCumulativeIterationMetricWrapperBase):
     def __init__(self, name: str, category_names: Sequence[str]):
         super().__init__(ROCAUCMetric(), name=name, category_names=category_names,
                          require_binarized_pred=False)
@@ -25,7 +25,7 @@ class AUROCMetric(CumulativeMetricUnreducedWrapper):
         }
 
 
-class ConfMatMetric(CumulativeMetricUnreducedWrapper):
+class ConfMatMetric(UnreducedCumulativeIterationMetricWrapperBase):
     def __init__(self, name: str, category_names: Sequence[str],
                  metric_name: Sequence[str] | str = "accuracy",):
         super().__init__(ConfusionMatrixMetric(metric_name=metric_name, reduction=MetricReduction.NONE),

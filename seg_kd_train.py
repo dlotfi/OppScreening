@@ -1,5 +1,4 @@
 import _suppress_warnings
-import time
 from copy import deepcopy
 
 import torch
@@ -9,7 +8,7 @@ from losses import build_loss, MultiLossValue
 from models import build_model
 from seg_train import SegTrainer
 from data import get_train_loader
-from utils import average_stats, load_config
+from utils import load_config
 
 
 class SegKDTrainer(SegTrainer):
@@ -34,34 +33,14 @@ class SegKDTrainer(SegTrainer):
         teacher_model_cfg.in_channels = cfg.teacher.in_channels
         return build_model(teacher_model_cfg, cfg.deterministic_algorithms)
 
-    @classmethod
-    def format_stats_for_log(cls, stats_list):
-        stats = average_stats(stats_list)
-        stats_log = super().format_stats_for_log(stats_list)
-        for stat_name, stat_val in stats.items():
-            if stat_name.startswith('loss_'):
-                stats_log += f" {stat_name}: {stat_val:.5f}"
-        return stats_log
-
-    @classmethod
-    def get_stats_to_write(cls, stats_list):
-        stats = average_stats(stats_list)
-        stats_to_write = super().get_stats_to_write(stats_list)
-        stats_to_write.extend(
-            (stat_name, stat_val) for stat_name, stat_val in stats.items() if stat_name.startswith('loss_')
-        )
-        return stats_to_write
-
     def train_batch(self, batch_data):
         self.model.train()
 
-        start = time.time()
-
         self.optimizer.zero_grad()
-        teacher_images = batch_data[self.image_key].to(self.device)
+        teacher_images = batch_data['image'].to(self.device)
         labels = batch_data[self.label_key].to(self.device)
         images = teacher_images[:, :1, ...]  # Use only the first channel for student model
-        with ((torch.amp.autocast(self.device.type))):
+        with (torch.amp.autocast(self.device.type)):
             student_preds, student_feats = self.model(images, return_features=True)
             with torch.no_grad():
                 teacher_preds, teacher_feats = self.teacher_model(teacher_images, return_features=True)
@@ -74,20 +53,18 @@ class SegKDTrainer(SegTrainer):
                 labels=labels
             )
             if isinstance(loss_kd, MultiLossValue):
-                loss_kd_stat = {f"loss_{name.lower()}": val.item() for name, val in loss_kd}
+                loss_kd_stat = {f"loss_{name}": val.item() for name, val in loss_kd}
                 loss_kd = loss_kd.total_loss
             else:
-                loss_kd_stat = {'loss_kd': loss_kd.item()}
+                loss_kd_stat = {'loss_KD': loss_kd.item()}
             loss = loss_seg + loss_kd
         self.scaler.scale(loss).backward()
         self.scaler.step(self.optimizer)
         self.scaler.update()
 
-        stats = self.get_train_batch_stats(batch_data)
-        stats['batch_time'] = time.time() - start
-        stats['loss_seg'] = loss_seg.item()
-        stats.update(loss_kd_stat)
-        return loss.item(), stats
+        loss_seg_stats = {'loss_Seg': loss_seg.item()}
+
+        return loss.item(), loss_seg_stats | loss_kd_stat
 
 
 def main(args):

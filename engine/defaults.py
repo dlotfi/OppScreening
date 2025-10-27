@@ -52,9 +52,11 @@ Run on multiple machines:
     )
     parser.add_argument(
         "--ckpt-path",
-        type=str,
+        nargs="+",
         default=None,
-        help="Path to the checkpoint file to resume from."
+        action=ParseCkptAction,
+        metavar="PATH|KEY=PATH",
+        help="Single checkpoint path (PATH) or multiple named checkpoints (KEY=PATH ...)."
     )
     parser.add_argument("--num-gpus", type=int, default=1, help="number of gpus *per machine*")
     parser.add_argument("--num-machines", type=int, default=1, help="total number of machines")
@@ -86,3 +88,23 @@ Modify config options at the end of the command. Use "path.to.the.key=value".
         nargs=argparse.REMAINDER,
     )
     return parser
+
+
+class ParseCkptAction(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        # values is a list because we use nargs='+'
+        if len(values) == 1 and '=' not in values[0]:
+            # Single path
+            setattr(namespace, self.dest, values[0])
+            return
+
+        # Multiple key=value pairs
+        ckpts = {}
+        for item in values:
+            if '=' not in item:
+                raise argparse.ArgumentTypeError(
+                    f"Invalid '{item}' for {option_string}. Use a single path OR key=value pairs."
+                )
+            key, path = item.split('=', 1)
+            ckpts[key] = path
+        setattr(namespace, self.dest, ckpts)

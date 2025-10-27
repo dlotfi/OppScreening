@@ -1,7 +1,7 @@
 import os
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Tuple, Callable, Sequence, Dict, Any
+from typing import Tuple, Callable, Sequence, Dict, Any, Mapping, Hashable, Generator
 
 import torch
 from monai.data import dense_patch_slices
@@ -180,6 +180,38 @@ def ensure_sequence(data):
     if data is None:
         return []
     return [data]
+
+
+def key_iterator(
+        keys, *dicts: Mapping[Hashable, Any] | Any,
+        include_key: bool = False,
+        only_shared_keys: bool = False
+    ) -> Generator:
+    """
+    Iterate over multiple dictionaries and yield tuples of (value1, value2, ...).
+    If `include_key` is True, yield (key, value1, value2, ...).
+
+    Args:
+        keys: An iterable of keys to look for in the dictionaries. If None, yields once all values.
+        *dicts: Multiple dictionaries to extract values from.
+        include_key: Whether to include the key in the yielded tuple.
+        only_shared_keys: If True, only yield keys that are present in all dictionaries.
+    """
+    if not keys:
+        yield (None, *dicts) if include_key else tuple(dicts)
+        return
+    for k in keys:
+        vals = tuple(None if d is None else
+                     d if isinstance(d, (int, float, str)) else
+                     d.get(k, None) for d in dicts)
+        if all(v is None for v in vals):
+            continue
+        if only_shared_keys and any(v is None for v in vals):
+            continue
+        if include_key:
+            yield k, *vals
+        else:
+            yield vals[0] if len(vals) == 1 else vals
 
 
 def name_with_key_formatter(metadict: dict, *args):

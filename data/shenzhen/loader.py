@@ -80,8 +80,8 @@ class ShenzhenBaseDataLoader(PartitionedDataLoader, ABC):
 
 
 class ShenzhenSegEvalDataLoader(ShenzhenBaseDataLoader):
-    def __init__(self, cfg, logger, debug=False, keep_meta=False, split="TEST"):
-        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=split)
+    def __init__(self, cfg, logger, debug=False, keep_meta=False):
+        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=cfg.eval.split or "TEST")
 
     def _get_transforms(self):
         image_key = ['image']
@@ -127,8 +127,8 @@ class ShenzhenSegEvalDataLoader(ShenzhenBaseDataLoader):
 
 
 class ShenzhenSegTrainDataLoader(ShenzhenBaseDataLoader):
-    def __init__(self, cfg, logger, seed, debug=False, split="TRAIN"):
-        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split=split)
+    def __init__(self, cfg, logger, seed, debug=False):
+        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split=cfg.train.split or "TRAIN")
 
     def _get_transforms(self):
         image_key = ['image']

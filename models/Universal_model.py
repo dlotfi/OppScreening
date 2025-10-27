@@ -16,7 +16,7 @@ class Universal_model(nn.Module):
         # encoding: rand_embedding or word_embedding
         super().__init__()
 
-        self.backbone = UNet3D(in_channels=in_channels)
+        self.backbone = UNet3D(in_channels=in_channels, feats_output=True)
         self.precls_conv = nn.Sequential(
             nn.GroupNorm(16, 64),
             nn.ReLU(inplace=True),

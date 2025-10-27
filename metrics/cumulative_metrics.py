@@ -1,18 +1,18 @@
 from abc import ABC, abstractmethod
 from typing import Sequence
 
-from monai.metrics import CumulativeIterationMetric
-from monai.utils import Average
+import torch
+from monai.metrics import CumulativeIterationMetric, Cumulative, do_metric_reduction
+from monai.utils import Average, MetricReduction
 
 from utils import NameValuePair
 from .metric_base import MetricBase
 
 
-class CumulativeMetricWrapper(MetricBase):
-    def __init__(self, metric: CumulativeIterationMetric, name: str,
-                 require_binarized_pred: bool = True):
+class CumulativeIterationMetricWrapper(MetricBase):
+    def __init__(self, metric: CumulativeIterationMetric, name: str, **kwargs):
         self.metric = metric
-        super().__init__(name, require_binarized_pred)
+        super().__init__(name, **kwargs)
 
     def reset(self):
         self.metric.reset()
@@ -24,11 +24,11 @@ class CumulativeMetricWrapper(MetricBase):
         return self.metric(y_pred, y, **kwargs)
 
 
-class CumulativeMetricUnreducedWrapper(CumulativeMetricWrapper, ABC):
+class UnreducedCumulativeIterationMetricWrapperBase(CumulativeIterationMetricWrapper, ABC):
     def __init__(self, metric: CumulativeIterationMetric, name: str,
-                 category_names: Sequence[str], require_binarized_pred: bool = True):
+                 category_names: Sequence[str], **kwargs):
         self.category_names = category_names
-        super().__init__(metric, name, require_binarized_pred)
+        super().__init__(metric, name, **kwargs)
 
     @abstractmethod
     def aggregate(self):
@@ -71,3 +71,27 @@ class CumulativeMetricUnreducedWrapper(CumulativeMetricWrapper, ABC):
         for i, category_name in enumerate(self.category_names):
             scalars.append((f"{self.name}{postfix}_{category_name}", metric_data[Average.NONE][i]))
         return scalars
+
+
+class CumulativeMetric(MetricBase, Cumulative):
+    def __init__(self, name: str, reduction: MetricReduction | str = MetricReduction.MEAN, **kwargs):
+        Cumulative.__init__(self)
+        MetricBase.__init__(self, name, **kwargs)
+        self.reduction = reduction
+
+    def reset(self):
+        Cumulative.reset(self)
+
+    def aggregate(self):
+        data = self.get_buffer()
+        if not isinstance(data, torch.Tensor):
+            raise ValueError("the data to aggregate must be PyTorch Tensor.")
+        f, not_nans = do_metric_reduction(data, self.reduction)
+        return f.item() if torch.is_tensor(f) and f.numel() == 1 else f
+
+    def accumulate(self, metric_data):
+        if isinstance(metric_data, (tuple, list)):
+            self.extend(*metric_data)
+        else:
+            self.extend(metric_data)
+        return metric_data

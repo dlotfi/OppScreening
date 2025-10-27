@@ -6,3 +6,6 @@ pandas
 tqdm
 tensorboard
 scipy
+elasticdeform
+opencv-python
+# betty-ml

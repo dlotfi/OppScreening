@@ -10,7 +10,7 @@ class ImageQualityMetric(MetricBase):
     """
 
     def __init__(self, name="ImageQuality"):
-        super().__init__(name=name, require_binarized_pred=False)
+        super().__init__(name=name)
 
     def reset(self):
         """Reset metric accumulation"""

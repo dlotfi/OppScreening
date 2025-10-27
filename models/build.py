@@ -3,6 +3,7 @@ from monai.networks.nets import DenseNet121, resnet50, UNet
 from monai.networks.nets.densenet import _Transition
 
 from utils import Config
+from .Unet import UNet3D
 from .Universal_model import Universal_model
 from .pix2pix import UNetGenerator, PatchGANDiscriminator
 from .pool3d import DeterministicPool3d
@@ -52,6 +53,13 @@ def build_model(model_cfg, deterministic_algorithms):
         )
         # todo: check deterministic algorithms support for UNet
         return unet
+    elif model_name == 'unet3d':
+        unet = UNet3D(
+            in_channels=in_channels,
+            out_channels=num_classes
+        )
+        # todo: check deterministic algorithms support for UNet3D
+        return unet
     elif model_name == 'suprem_universal_unet':
         unet = Universal_model(
             in_channels=in_channels,
@@ -76,7 +84,7 @@ def build_model(model_cfg, deterministic_algorithms):
         )
         # todo: check deterministic algorithms support for SwinUNETR
         return swin_unetr
-    elif model_name == 'unet_generator':
+    elif model_name == 'pix2pix_unet':
         generator = UNetGenerator(
             in_channels=in_channels,
             out_channels=model_cfg.out_channels,

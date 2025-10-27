@@ -80,8 +80,8 @@ class ShenzhenBaseDataLoaderDyn(PartitionedDataLoader, ABC):
 
 
 class ShenzhenClsTrainDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
-    def __init__(self, cfg, logger, seed, debug=False, split="TRAIN"):
-        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split=split)
+    def __init__(self, cfg, logger, seed, debug=False):
+        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split=cfg.train.split or "TRAIN")
 
     def _get_transforms(self):
         image_key = ['image']
@@ -177,8 +177,8 @@ class ShenzhenClsTrainDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
 
 
 class ShenzhenClsEvalDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
-    def __init__(self, cfg, logger, debug=False, keep_meta=False, split="TEST"):
-        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=split)
+    def __init__(self, cfg, logger, debug=False, keep_meta=False):
+        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=cfg.eval.split or "TEST")
 
     def _get_transforms(self):
         image_key = ['image']
@@ -234,8 +234,8 @@ class ShenzhenClsEvalDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
 
 
 class ShenzhenSegTrainDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
-    def __init__(self, cfg, logger, seed, debug=False, split="TRAIN"):
-        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split=split)
+    def __init__(self, cfg, logger, seed, debug=False):
+        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split=cfg.train.split or "TRAIN")
 
     def _get_transforms(self):
         image_key = ['image']
@@ -308,8 +308,8 @@ class ShenzhenSegTrainDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
 
 
 class ShenzhenSegEvalDataLoaderDyn(ShenzhenBaseDataLoaderDyn):
-    def __init__(self, cfg, logger, debug=False, keep_meta=False, split="TEST"):
-        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=split)
+    def __init__(self, cfg, logger, debug=False, keep_meta=False):
+        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=cfg.eval.split or "TEST")
 
     def _get_transforms(self):
         image_key = ['image']

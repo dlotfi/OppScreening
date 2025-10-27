@@ -6,7 +6,6 @@ from monai.inferers import sliding_window_inference
 from monai.transforms import SaveImaged, AsDiscrete, Invertd
 from monai.data import decollate_batch
 
-from data import get_eval_loader
 from engine import DefaultEvaluator, parse_args_and_launch
 from metrics import DiceScoreMetric, ConfMatMetric, AUROCMetric
 from prob_aggregator import ProbabilityAggregator
@@ -20,12 +19,7 @@ class SegEvaluator(DefaultEvaluator):
         self.only_predict = only_predict
         self.prob_aggregator = ProbabilityAggregator(cfg.eval.prob_aggregator)
         self.category_names = self.eval_loader.category_names
-        self.num_classes = self.cfg.model.num_classes
-        # Expand single-logit binary model to 2 classes internally
-        if self.num_classes == 1:
-            self.num_classes = 2
-        assert self.num_classes == len(self.category_names["SEG"]), \
-            f"Number of classes ({self.num_classes}) does not match number of segmentation category names ({len(self.category_names['SEG'])})"
+        self.num_classes = len(self.category_names["SEG"])
         self.post_pred_transform = AsDiscrete(argmax=True, to_onehot=self.num_classes)
         self.skip_saving_classes = ensure_sequence(self.cfg.eval.skip_saving_classes)
         # If only predicting, drop all metrics to avoid any aggregation work
@@ -85,10 +79,6 @@ class SegEvaluator(DefaultEvaluator):
         return sample_dict
 
     @classmethod
-    def build_eval_loader(cls, cfg, logger, device, debug):
-        return get_eval_loader(cfg, logger, device, debug, split=cfg.eval.split, keep_meta=True)
-
-    @classmethod
     def build_metrics(cls, cfg, category_names):
         return [
             DiceScoreMetric(name="Dice", category_names=category_names["SEG"]),
@@ -105,7 +95,7 @@ class SegEvaluator(DefaultEvaluator):
 
         # Only save ground-truth mask when available
         has_mask = "mask" in batch_data
-        # Check if mask is single-channel
+        # Detect if mask is single-channel (multi-class) or multi-channel (multi-label)
         is_single_channel_mask = batch_data['mask'][0].shape[0] == 1 if has_mask else False
 
         # Class indices to save
@@ -169,12 +159,7 @@ class SegEvaluator(DefaultEvaluator):
 
     @torch.no_grad()
     def evaluate_batch(self, batch_data):
-        """
-        Evaluates a batch of 3D CT volumes.
-
-        Args:
-            batch_data (dict): Dictionary containing 'image', 'label', and 'mask' keys.
-        """
+        self.model.eval()
         images = batch_data['image'].to(self.device)  # Shape: (B, C, H, W, D)
 
         with torch.amp.autocast(self.device.type):

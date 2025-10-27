@@ -1,7 +1,6 @@
 import _suppress_warnings
 import torch
 
-from data import get_eval_loader
 from engine import DefaultTrainer, parse_args_and_launch
 from cls_eval import ClsEvaluator
 from utils import load_config, average_stats
@@ -10,13 +9,11 @@ from utils import load_config, average_stats
 class ClsTrainer(DefaultTrainer):
 
     @classmethod
-    def build_eval_loader(cls, cfg, logger, device, debug):
-        return get_eval_loader(cfg, logger, device, debug, split=cfg.eval.split)
-
-    @classmethod
-    def build_evaluator(cls, cfg, logger, device, debug, **kwargs):
+    def build_evaluator(cls, cfg, logger, debug, seed, device, model, no_progress):
         eval_loader = cls.build_eval_loader(cfg, logger, device, debug)
-        return ClsEvaluator(cfg, logger=logger, debug=debug, output_results=False, eval_loader=eval_loader, **kwargs)
+        return ClsEvaluator(
+            cfg, logger=logger, debug=debug, seed=seed, device=device, model=model, no_progress=no_progress,
+            output_results=False, eval_loader=eval_loader)
 
     def get_train_batch_stats(self, batch_data):
         batch_stats = super().get_train_batch_stats(batch_data)

@@ -6,7 +6,6 @@ import torch
 import torch.nn.functional as F
 from monai.transforms import SaveImaged
 
-from data import get_eval_loader
 from engine import DefaultEvaluator, parse_args_and_launch
 from metrics import ConfMatMetric, AUROCMetric
 from prob_aggregator import ProbabilityAggregator
@@ -18,13 +17,7 @@ class ClsEvaluator(DefaultEvaluator):
         super().__init__(cfg, **kwargs)
         self.prob_aggregator = ProbabilityAggregator(cfg.eval.prob_aggregator)
         self.category_names = self.eval_loader.category_names
-        self.num_classes = self.cfg.model.num_classes
-        assert self.num_classes == len(self.category_names["CLS"]), \
-            f"Number of classes ({self.num_classes}) does not match number of categories ({len(self.category_names['CLS'])})"
-
-    @classmethod
-    def build_eval_loader(cls, cfg, logger, device, debug):
-        return get_eval_loader(cfg, logger, device, debug, split=cfg.eval.split, keep_meta=True)
+        self.num_classes = len(self.category_names["CLS"])
 
     @classmethod
     def build_metrics(cls, cfg, category_names):
@@ -99,12 +92,7 @@ class ClsEvaluator(DefaultEvaluator):
 
     @torch.no_grad()
     def evaluate_batch(self, batch_data):
-        """
-        Evaluates a batch of 3D CT volumes.
-
-        Args:
-            batch_data (dict): Dictionary containing 'image', 'label', and 'mask' keys.
-        """
+        self.model.eval()
         images = batch_data['image'].to(self.device)  # Shape: (B, C, H, W, D)
         labels = batch_data['label'].to(self.device)  # Shape: (B)
         masks = batch_data['mask'].to(self.device)  # Shape: (B, 1, H, W, D)

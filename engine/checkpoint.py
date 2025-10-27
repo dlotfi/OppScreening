@@ -23,7 +23,7 @@ class CheckpointSaver:
             'config': self.cfg.to_dict(),
             'state_dict': model.module.state_dict() if hasattr(model, 'module') else model.state_dict(),
             'epoch': epoch,
-            'optimizer': optimizer.state_dict(),
+            'optimizer': optimizer.state_dict() if optimizer is not None else None,
             'lr_scheduler': lr_scheduler.state_dict() if lr_scheduler is not None else None,
             'metrics': metrics_data
         }
@@ -58,11 +58,11 @@ class CheckpointSaver:
         try:
             model.load_state_dict(state_dict)
         except RuntimeError:
-            missing_keys = \
-                set(model.state_dict().keys()) - set(state_dict.keys())
+            missing_keys, unexpected_keys = model.load_state_dict(state_dict, strict=False)
             self.logger.warn("Could not load model in strict mode. Trying non-strict." +
-                             (f" Missing keys: {missing_keys}" if missing_keys else ""))
-            model.load_state_dict(state_dict, strict=False)
+                             f" Missing keys: {missing_keys}" if missing_keys else "" +
+                             f" Unexpected keys: {unexpected_keys}" if unexpected_keys else "")
+
 
     def load(self, checkpoint_path, model, optimizer=None, lr_scheduler=None, just_model_state=False):
         if not os.path.isfile(checkpoint_path):
