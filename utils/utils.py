@@ -64,14 +64,17 @@ def set_deterministic(seed, deterministic_algorithms, logger=None):
         )
         if logger is not None:
             logger.info("Using a generated random seed {}".format(seed))
+    os.environ["PYTHONHASHSEED"] = str(seed)
+    seed = seed + get_rank()
     set_determinism(
-        seed=seed + get_rank(),
+        seed=seed,
         use_deterministic_algorithms=deterministic_algorithms,
     )
+    torch.cuda.manual_seed_all(seed)
     # torch.backends.cudnn.benchmark = True
-    os.environ["PYTHONHASHSEED"] = str(seed)
     if deterministic_algorithms:
         os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
+    return seed
 
 
 def sliding_patch_inference(
