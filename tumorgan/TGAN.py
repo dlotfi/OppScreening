@@ -31,6 +31,7 @@ class TGAN(nn.Module):
         self.seg_multi_label = seg_multi_label
         self.qc_threshold = qc_threshold
 
+        # Generator
         self.netG = netG
         self.model_infererG = partial(
             sliding_window_inference,
@@ -39,18 +40,26 @@ class TGAN(nn.Module):
             predictor=self.netG,
             overlap=self.cfg.eval.sw_overlap,
         )
+
+        # Discriminator
         self.netD = netD
+
+        # Segmentation-based Discriminator
         self.netSeg = netSeg
         if self.netSeg is not None:
             self.netSeg.eval()
             # freeze netSeg parameters
             for param in self.netSeg.parameters():
                 param.requires_grad = False
+
+            def _predictor(x):
+                return self._adapt_seg_probs(self.netSeg(x))
+
             self.model_infererSeg = partial(
                 sliding_window_inference,
                 roi_size=self.cfg.eval.sw_patch_size,
                 sw_batch_size=self.cfg.eval.sw_batch_size,
-                predictor=self.netSeg,
+                predictor=_predictor,
                 overlap=self.cfg.eval.sw_overlap,
             )
 
@@ -86,7 +95,7 @@ class TGAN(nn.Module):
             fake_image, fake_label = self._synthesize(image, trans_label, difference)
 
             # 2. Discriminator: fake_tumor or real_tumor
-            fake_loss = self._compute_fake_loss(fake_image, fake_label)
+            fake_loss = self._compute_fake_loss(fake_image, fake_label, mode)
 
             # 3. Segmentation for Discriminator
             seg_loss, dices_acc = self._compute_discri_loss(fake_image, fake_label)
@@ -358,29 +367,41 @@ class TGAN(nn.Module):
         b, c, *sp = seg_probs.shape
         out = torch.zeros((b, 7, *sp), device=seg_probs.device, dtype=seg_probs.dtype)
 
-        # map input channels to target indices; accumulate in case of duplicates
-        for i, target in enumerate(self.seg_mapping):
-            out[:, target] = out[:, target] + seg_probs[:, i]
+        # Only consider non-negative targets for any derived logic (e.g., background fill)
+        provided_targets = {t for t in self.seg_mapping if t is not None and t >= 0}
 
         if self.seg_multi_label:
-            # resolve organ/tumor overlap: organ gets suppressed by its tumor
+            # Probabilistic union per target; ignore entries with target < 0
+            for i, target in enumerate(self.seg_mapping):
+                if target is None or target < 0:
+                    continue
+                tgt = out[:, target]
+                src = seg_probs[:, i]
+                out[:, target] = 1.0 - (1.0 - tgt) * (1.0 - src)
+
+            # Suppress organ by its tumor; clamp to keep within [0,1]
             for organ_idx, tumor_idx in [(1, 2), (3, 4), (5, 6)]:
-                organ_p = out[:, organ_idx].clone()
-                tumor_p = out[:, tumor_idx].clone()
-                out[:, organ_idx] = organ_p * (1.0 - tumor_p)
+                tumor_p = out[:, tumor_idx].clamp(0.0, 1.0)
+                organ_p = out[:, organ_idx].clamp(0.0, 1.0) * (1.0 - tumor_p)
+                out[:, organ_idx] = organ_p
                 out[:, tumor_idx] = tumor_p
 
-            # derive background if not provided
-            if 0 not in self.seg_mapping:
+            # Derive background if not provided by mapping
+            if 0 not in provided_targets:
                 fg_sum = out[:, 1:].sum(dim=1, keepdim=True)
-                bg = torch.clamp(1.0 - fg_sum, min=0.0)
-                out[:, 0:1] = bg
+                out[:, 0:1] = torch.clamp(1.0 - fg_sum, min=0.0)
 
-            # renormalize to a proper probability simplex
-            out = out / (out.sum(dim=1, keepdim=True) + 1e-6)
+            # Normalize to a probability simplex
+            out = out / (out.sum(dim=1, keepdim=True).clamp_min(1e-6))
         else:
-            # softmax case: ensure background if not provided
-            if 0 not in self.seg_mapping:
+            # Softmax case: accumulate mapped channels; ignore entries with target < 0
+            for i, target in enumerate(self.seg_mapping):
+                if target is None or target < 0:
+                    continue
+                out[:, target] = out[:, target] + seg_probs[:, i]
+
+            # If background is not explicitly mapped, derive it as residual
+            if 0 not in provided_targets:
                 out[:, 0] = torch.clamp(1.0 - out[:, 1:].sum(dim=1), min=0.0, max=1.0)
 
         return out
