@@ -32,8 +32,8 @@ class TumorGANEvaluator(DefaultEvaluator):
                 netSeg=self.model["Seg"],
                 logger=self.logger,
                 mask_mapping=self.cfg.dataset.tgan_mapping,
-                seg_mapping=self.cfg.model.segmenter.tgan_mapping,
-                seg_multi_label=self.cfg.model.segmenter.multi_label,
+                seg_mapping=self.cfg.model.Seg.tgan_mapping,
+                seg_multi_label=self.cfg.model.Seg.multi_label,
             )
         self.category_names = self.eval_loader.category_names
         self.num_classes = len(self.category_names["SEG"])
@@ -41,8 +41,8 @@ class TumorGANEvaluator(DefaultEvaluator):
     @classmethod
     def build_model(cls, cfg):
         return {
-            'Gen': build_model(cfg.model.generator, cfg.deterministic_algorithms),
-            'Seg': build_model(cfg.model.segmenter, cfg.deterministic_algorithms) if cfg.model.segmenter else None,
+            'Gen': build_model(cfg.model.Gen, cfg.deterministic_algorithms),
+            'Seg': build_model(cfg.model.Seg, cfg.deterministic_algorithms) if cfg.model.Seg else None,
         }
 
     @classmethod

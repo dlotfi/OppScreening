@@ -21,17 +21,17 @@ class TumorGANTrainer(DefaultTrainer):
             netSeg=self.model["Seg"],
             logger=self.logger,
             mask_mapping=self.cfg.dataset.tgan_mapping,
-            seg_mapping=self.cfg.model.segmenter.tgan_mapping,
-            seg_multi_label=self.cfg.model.segmenter.multi_label,
+            seg_mapping=self.cfg.model.Seg.tgan_mapping,
+            seg_multi_label=self.cfg.model.Seg.multi_label,
         ).to(self.device)
         # self.tgan = create_ddp_model(self.tgan.to(self.device))
 
     @classmethod
     def build_model(cls, cfg):
         return {
-            'Gen': build_model(cfg.model.generator, cfg.deterministic_algorithms),
-            'Disc': build_model(cfg.model.discriminator, cfg.deterministic_algorithms),
-            'Seg': build_model(cfg.model.segmenter, cfg.deterministic_algorithms)
+            'Gen': build_model(cfg.model.Gen, cfg.deterministic_algorithms),
+            'Disc': build_model(cfg.model.Disc, cfg.deterministic_algorithms),
+            'Seg': build_model(cfg.model.Seg, cfg.deterministic_algorithms)
         }
 
     @classmethod

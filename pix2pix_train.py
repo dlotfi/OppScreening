@@ -15,8 +15,8 @@ class Pix2PixTrainer(DefaultTrainer):
     @classmethod
     def build_model(cls, cfg):
         return {
-            'Gen': build_model(cfg.model.generator, cfg.deterministic_algorithms),
-            'Disc': build_model(cfg.model.discriminator, cfg.deterministic_algorithms)
+            'Gen': build_model(cfg.model.Gen, cfg.deterministic_algorithms),
+            'Disc': build_model(cfg.model.Disc, cfg.deterministic_algorithms)
         }
 
     @classmethod
@@ -36,11 +36,11 @@ class Pix2PixTrainer(DefaultTrainer):
     @classmethod
     def build_loss(cls, cfg):
         losses = {
-            'Gen': build_loss(cfg.train.loss.generator, cfg.deterministic_algorithms),
-            'Disc': build_loss(cfg.train.loss.discriminator, cfg.deterministic_algorithms)
+            'Gen': build_loss(cfg.train.loss.Gen, cfg.deterministic_algorithms),
+            'Disc': build_loss(cfg.train.loss.Disc, cfg.deterministic_algorithms)
         }
         # Gradient penalty for discriminator (if specified)
-        gp_alpha = cfg.train.discriminator_loss.gp_alpha or 0
+        gp_alpha = cfg.train.loss.Disc.gp_alpha or 0
         if gp_alpha > 0:
             losses['Disc_GP'] = build_loss(
                 {'name': 'gradient_penalty'}, cfg.deterministic_algorithms)
@@ -98,7 +98,7 @@ class Pix2PixTrainer(DefaultTrainer):
 
             d_loss_stats = {}
             if "Disc_GP" in self.criterion:
-                gp_alpha = self.cfg.train.discriminator_loss.gp_alpha
+                gp_alpha = self.cfg.train.loss.Disc.gp_alpha
                 loss_gp = self.criterion["Disc_GP"](self.model["Disc"], real_combined, fake_combined)
                 d_loss_stats = {'loss_Disc_GAN': d_loss.item(), 'loss_Disc_GP': loss_gp.item()}
                 # Add gradient penalty to total loss
