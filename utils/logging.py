@@ -103,21 +103,34 @@ def _cached_log_stream(filename):
 
 
 def _log_params(logger, cfg, args=None, log_monai_cfg=True):
-    def _log_dict(d, indent=0):
-        longest_key = max(len(k) for k, v in d.items() if not isinstance(v, dict))
+    def _log_dict(d, indent=0) -> str:
+        lines: list[str] = []
+        # Compute padding only for non-dict items; robust if all values are dicts
+        non_dict_items = [(k, v) for k, v in d.items() if not isinstance(v, dict)]
+        longest_key = max((len(str(k)) for k, _ in non_dict_items), default=0)
+
         for key, value in d.items():
             if isinstance(value, dict):
-                logger.info(f"{' ' * indent}{key}:")
-                _log_dict(value, indent + 4)
+                lines.append(f"{' ' * indent}{key}:")
+                nested = _log_dict(value, indent + 4)
+                if nested:
+                    lines.append(nested.rstrip("\n"))
             else:
-                logger.info(f"{' ' * indent}{key.ljust(longest_key)} = {value}")
-    logger.info("=" * 40)
+                key_str = str(key)
+                padded_key = key_str.ljust(longest_key) if longest_key > 0 else key_str
+                lines.append(f"{' ' * indent}{padded_key} = {value}")
+
+        return ("\n".join(lines) + "\n") if lines else ""
+
+    log_str = "=" * 40 + "\n"
     if args is not None:
-        _log_dict(vars(args))
-        logger.info("-" * 40)
-    _log_dict(cfg.to_dict())
+        args_str = _log_dict(vars(args))
+        if args_str:
+            log_str += args_str + "-" * 40 + "\n"
+    cfg_str = _log_dict(cfg.to_dict())
+    log_str += cfg_str
+    logger.info("Configuration:\n%s", log_str)
     if log_monai_cfg:
         for h in logger.handlers:
             if h.stream.name != "<stdout>":
                 print_debug_info(h.stream)
-    logger.info("=" * 40)
