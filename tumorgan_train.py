@@ -14,6 +14,8 @@ class TumorGANTrainer(DefaultTrainer):
     def __init__(self, cfg, **kwargs):
         # Initialize with generator as the main model
         super().__init__(cfg, keys=["Gen", "Disc", "Seg"], **kwargs)
+        assert len(self.cfg.model.Gen.organs) == self.cfg.model.Gen.num_classes, \
+            "The number of generator's output channels must match the number of target organs."
         self.tgan = TGAN(
             cfg,
             netG=self.model["Gen"],
@@ -23,6 +25,7 @@ class TumorGANTrainer(DefaultTrainer):
             mask_mapping=self.cfg.dataset.tgan_mapping,
             seg_mapping=self.cfg.model.Seg.tgan_mapping,
             seg_multi_label=self.cfg.model.Seg.multi_label,
+            gen_organs=self.cfg.model.Gen.organs,
         ).to(self.device)
 
     @classmethod

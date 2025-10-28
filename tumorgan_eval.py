@@ -14,6 +14,8 @@ from utils import name_with_key_formatter, load_config
 class TumorGANEvaluator(DefaultEvaluator):
     def __init__(self, cfg, only_generate: bool = False, **kwargs):
         super().__init__(cfg, **kwargs)
+        assert len(self.cfg.model.Gen.organs) == self.cfg.model.Gen.num_classes, \
+            "The number of generator's output channels must match the number of target organs."
         self.only_generate = only_generate
         if only_generate:
             self.tgan = TGAN(
@@ -23,6 +25,7 @@ class TumorGANEvaluator(DefaultEvaluator):
                 netSeg=None,
                 logger=self.logger,
                 mask_mapping=self.cfg.dataset.tgan_mapping,
+                gen_organs=self.cfg.model.Gen.organs,
             )
         else:
             self.tgan = TGAN(
@@ -34,6 +37,7 @@ class TumorGANEvaluator(DefaultEvaluator):
                 mask_mapping=self.cfg.dataset.tgan_mapping,
                 seg_mapping=self.cfg.model.Seg.tgan_mapping,
                 seg_multi_label=self.cfg.model.Seg.multi_label,
+                gen_organs=self.cfg.model.Gen.organs,
             )
         self.category_names = self.eval_loader.category_names
         self.num_classes = len(self.category_names["SEG"])

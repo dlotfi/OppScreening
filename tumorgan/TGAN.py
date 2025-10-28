@@ -19,6 +19,7 @@ from .utils import get_predefined_texture, synthesize_tumor, vol_gaussian_blur
 class TGAN(nn.Module):
     def __init__(self, cfg, logger,
                  netG, netD, netSeg,
+                 gen_organs: Sequence[int],
                  mask_mapping: Sequence[int] | None = None,
                  seg_mapping: Sequence[int] | None = None,
                  seg_multi_label: bool = False,
@@ -30,6 +31,7 @@ class TGAN(nn.Module):
         self.seg_mapping = seg_mapping
         self.seg_multi_label = seg_multi_label
         self.qc_threshold = qc_threshold
+        self.gen_organs = gen_organs
 
         # Generator
         self.netG = netG
@@ -92,10 +94,8 @@ class TGAN(nn.Module):
             # difference = F.sigmoid(difference)
             difference = F.tanh(difference)
 
-            # # trans_label: organ 1, tumor 2
-            trans_label = self._trans_label(label)
             # fake_label: organ 1, real tumor 2, fake tumor 3
-            fake_image, fake_label = self._synthesize(image, trans_label, difference)
+            fake_image, fake_label = self._synthesize(image, label, difference)
 
             # 2. Discriminator: fake_tumor or real_tumor
             fake_loss = self._compute_fake_loss(fake_image, fake_label, mode)
@@ -104,8 +104,7 @@ class TGAN(nn.Module):
             seg_loss, dices_acc = self._compute_discri_loss(fake_image, fake_label)
 
             with torch.no_grad():
-                # todo: is using model_infererSeg here necessary, as the fake_image size is
-                #  the same as model input size?
+                # todo: is using model_infererSeg here necessary, as the fake_image size is the same as model input size?
                 seg_logits = self.model_infererSeg(fake_image)
                 _, _, proportions = self._turing_test(image, label, fake_image, fake_label, seg_logits)
                 dice_acc = torch.nanmean(dices_acc)
@@ -124,9 +123,7 @@ class TGAN(nn.Module):
                 difference = self.netG(image)
                 # difference = F.sigmoid(difference)
                 difference = F.tanh(difference)
-                # Use organ/tumor mapping for synthesis, same as other modes
-                trans_label = self._trans_label(label)
-                fake_image, fake_label = self._synthesize(image, trans_label, difference)
+                fake_image, fake_label = self._synthesize(image, label, difference)
 
             loss_D = self._compute_fake_loss(fake_image, fake_label, mode)
             return loss_D
@@ -137,10 +134,8 @@ class TGAN(nn.Module):
                 difference = self.model_infererG(image)
                 # difference = F.sigmoid(difference)
                 difference = F.tanh(difference)
-                # # trans_label: organ 1, tumor 2
-                trans_label = self._trans_label(label)
                 # fake_label: organ 1, real tumor 2, fake tumor 3
-                fake_image, fake_label = self._synthesize(image, trans_label, difference)
+                fake_image, fake_label = self._synthesize(image, label, difference)
 
                 if self.model_infererSeg is None:
                     return fake_image, fake_label, None, None, None, None, None
@@ -161,7 +156,8 @@ class TGAN(nn.Module):
         new_images, new_labels = [], []
         for i in range(b):
             img = image[i, 0, :, :, :].clone()
-            lab = label[i, 0, :, :, :].clone()
+            # trans_label: organ 1, tumor 2
+            lab = self._trans_label(label[i, 0, :, :, :].clone())
             # diff = difference[i, 0, :, :, :] if difference is not None else None
             if difference is not None:
                 difference = self._trans_diff(difference, label)
@@ -336,11 +332,10 @@ class TGAN(nn.Module):
         # label: liver: 1, liver tumor: 2, pancreas: 3, pancreas tumor: 4, kidney: 5, kidney tumor: 6
         return output_label
 
-    @staticmethod
-    def _trans_diff(difference, label):
+    def _trans_diff(self, difference, label):
         # Select what kind of tumors for generation: liver, panc, or kidney
         label_one_hot = TGAN._one_hot(label, nclass=7)
-        lab = torch.concat([label_one_hot[:, 1, :, :, :].unsqueeze(1), label_one_hot[:, 3, :, :, :].unsqueeze(1), label_one_hot[:, 5, :, :, :].unsqueeze(1)], dim=1)
+        lab = torch.concat([label_one_hot[:, idx, :, :, :].unsqueeze(1) for idx in self.gen_organs], dim=1)
         diff = (difference*lab).sum(1).unsqueeze(1)
         return diff
 
@@ -501,5 +496,38 @@ class TGAN(nn.Module):
 
             remapped_state_dict[new_key] = value
 
-        # 4) Load with strict=True to catch any mismatches
-        self.load_state_dict(remapped_state_dict)
+        # 4) Handle UNet3D-like output channel mismatch for netG
+        netG_module = self.netG.module if hasattr(self.netG, 'module') else self.netG
+        if hasattr(netG_module, 'out_tr'):
+            current_model_state_dict = self.state_dict()
+            netG_prefix = "netG."
+            if has_top_level_ddp:
+                netG_prefix = "module." + netG_prefix
+            if has_inner_ddp["netG"]:
+                netG_prefix += "module."
+
+            final_conv_keys = [f"{netG_prefix}out_tr.final_conv.weight", f"{netG_prefix}out_tr.final_conv.bias"]
+
+            for key in final_conv_keys:
+                if key in remapped_state_dict and key in current_model_state_dict:
+                    source_tensor = remapped_state_dict[key]
+                    target_tensor = current_model_state_dict[key]
+                    if source_tensor.shape != target_tensor.shape:
+                        self.logger.warn(f"Shape mismatch for {key}: source {source_tensor.shape}, "
+                                         f"target {target_tensor.shape}. Copying matching channels.")
+
+                        s_channels = source_tensor.shape[0]
+                        t_channels = target_tensor.shape[0]
+                        min_channels = min(s_channels, t_channels)
+
+                        with torch.no_grad():
+                            new_tensor = target_tensor.clone()
+                            new_tensor[:min_channels] = source_tensor[:min_channels]
+
+                        remapped_state_dict[key] = new_tensor
+
+        # 5) Load with strict=False to handle mismatches gracefully
+        missing_keys, unexpected_keys = self.load_state_dict(remapped_state_dict, strict=False)
+        self.logger.warn("Could not load model in strict mode." +
+                         f" Missing keys: {missing_keys}" if missing_keys else "" +
+                         f" Unexpected keys: {unexpected_keys}" if unexpected_keys else "")
