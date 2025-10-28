@@ -12,7 +12,7 @@ from monai.utils.enums import MetricReduction
 from monai.data import decollate_batch
 from torch import nn
 
-from utils import Config
+from utils import Config, set_requires_grad
 from .utils import get_predefined_texture, synthesize_tumor, vol_gaussian_blur
 
 
@@ -49,8 +49,9 @@ class TGAN(nn.Module):
         if self.netSeg is not None:
             self.netSeg.eval()
             # freeze netSeg parameters
-            for param in self.netSeg.parameters():
-                param.requires_grad = False
+            set_requires_grad(self.netSeg, False)
+            # unwrap from DDP if needed - frozen models don't need gradient sync
+            self.netSeg = self.netSeg.module if hasattr(self.netSeg, 'module') else self.netSeg
 
             def _predictor(x):
                 return self._adapt_seg_probs(self.netSeg(x))
@@ -83,6 +84,8 @@ class TGAN(nn.Module):
         if mode == "losses_G":
             self.netG.train()
             self.netD.eval()
+            # Freeze discriminator
+            # set_requires_grad(self.netD, False)
 
             # 1. Generate difference
             difference = self.netG(image)
@@ -101,6 +104,8 @@ class TGAN(nn.Module):
             seg_loss, dices_acc = self._compute_discri_loss(fake_image, fake_label)
 
             with torch.no_grad():
+                # todo: is using model_infererSeg here necessary, as the fake_image size is
+                #  the same as model input size?
                 seg_logits = self.model_infererSeg(fake_image)
                 _, _, proportions = self._turing_test(image, label, fake_image, fake_label, seg_logits)
                 dice_acc = torch.nanmean(dices_acc)
@@ -111,6 +116,8 @@ class TGAN(nn.Module):
         if mode == "losses_D":
             self.netD.train()
             self.netG.eval()
+            # Unfreeze discriminator
+            # set_requires_grad(self.netD, True)
 
             # 1. Generate fake tumor, without gradients
             with torch.no_grad():
@@ -351,7 +358,7 @@ class TGAN(nn.Module):
 
     def _adapt_seg_probs(self, seg_logits):
         """
-        Map logits to TGAN's 7-channel probabilities:
+        Map logits to TGAN's 7-channel probabilities, ignore all non-tumor classes:
         0: background, 1: liver, 2: liver tumor, 3: pancreas, 4: pancreas tumor, 5: kidney, 6: kidney tumor
 
         Returns:
@@ -363,47 +370,33 @@ class TGAN(nn.Module):
             return seg_probs
 
         assert seg_probs.size(1) == len(self.seg_mapping), "Length of mapping must equal number of channels"
+        assert any(t in self.seg_mapping for t in [2, 4, 6]), "Mapping must include at least one tumor target (2, 4, or 6)"
 
-        b, c, *sp = seg_probs.shape
-        out = torch.zeros((b, 7, *sp), device=seg_probs.device, dtype=seg_probs.dtype)
+        b, _, *sp = seg_probs.shape
 
-        # Only consider non-negative targets for any derived logic (e.g., background fill)
-        provided_targets = {t for t in self.seg_mapping if t is not None and t >= 0}
+        # Collect indices per tumor target
+        tumor_targets = {2: [], 4: [], 6: []}
+        for i, target in enumerate(self.seg_mapping):
+            if target in tumor_targets:
+                tumor_targets[target].append(i)
 
-        if self.seg_multi_label:
-            # Probabilistic union per target; ignore entries with target < 0
-            for i, target in enumerate(self.seg_mapping):
-                if target is None or target < 0:
-                    continue
-                tgt = out[:, target]
-                src = seg_probs[:, i]
-                out[:, target] = 1.0 - (1.0 - tgt) * (1.0 - src)
+        zeros = seg_probs.new_zeros((b, *sp))
+        channels = []
 
-            # Suppress organ by its tumor; clamp to keep within [0,1]
-            for organ_idx, tumor_idx in [(1, 2), (3, 4), (5, 6)]:
-                tumor_p = out[:, tumor_idx].clamp(0.0, 1.0)
-                organ_p = out[:, organ_idx].clamp(0.0, 1.0) * (1.0 - tumor_p)
-                out[:, organ_idx] = organ_p
-                out[:, tumor_idx] = tumor_p
+        for t in range(7):
+            idxs = tumor_targets.get(t, [])
+            if len(idxs) == 0:
+                channels.append(zeros)
+                continue
+            src = seg_probs[:, idxs, ...]  # (B, K, *sp)
+            if self.seg_multi_label:
+                # Union probability across mapped channels: 1 - ∏(1 - p)
+                channels.append(1.0 - torch.prod((1.0 - src).clamp_min(1e-6), dim=1))
+            else:
+                # Sum probabilities from softmax classes that map to this target
+                channels.append(src.sum(dim=1))
 
-            # Derive background if not provided by mapping
-            if 0 not in provided_targets:
-                fg_sum = out[:, 1:].sum(dim=1, keepdim=True)
-                out[:, 0:1] = torch.clamp(1.0 - fg_sum, min=0.0)
-
-            # Normalize to a probability simplex
-            out = out / (out.sum(dim=1, keepdim=True).clamp_min(1e-6))
-        else:
-            # Softmax case: accumulate mapped channels; ignore entries with target < 0
-            for i, target in enumerate(self.seg_mapping):
-                if target is None or target < 0:
-                    continue
-                out[:, target] = out[:, target] + seg_probs[:, i]
-
-            # If background is not explicitly mapped, derive it as residual
-            if 0 not in provided_targets:
-                out[:, 0] = torch.clamp(1.0 - out[:, 1:].sum(dim=1), min=0.0, max=1.0)
-
+        out = torch.stack(channels, dim=1)  # (B, 7, *sp)
         return out
 
     def _adapt_mask(self, mask: torch.Tensor) -> torch.Tensor:

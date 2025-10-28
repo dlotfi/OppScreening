@@ -24,7 +24,6 @@ class TumorGANTrainer(DefaultTrainer):
             seg_mapping=self.cfg.model.Seg.tgan_mapping,
             seg_multi_label=self.cfg.model.Seg.multi_label,
         ).to(self.device)
-        # self.tgan = create_ddp_model(self.tgan.to(self.device))
 
     @classmethod
     def build_model(cls, cfg):

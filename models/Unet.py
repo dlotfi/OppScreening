@@ -12,6 +12,7 @@ class ContBatchNorm3d(nn.modules.batchnorm._BatchNorm):
 
     def forward(self, input):
         self._check_input_dim(input)
+        # todo: maybe using self.training instead of True for 'training' parameter?
         return F.batch_norm(
             input, self.running_mean, self.running_var, self.weight, self.bias,
             True, self.momentum, self.eps)
@@ -24,11 +25,11 @@ class LUConv(nn.Module):
         self.bn1 = ContBatchNorm3d(out_chan)
 
         if act == 'relu':
-            self.activation = nn.ReLU(out_chan)
+            self.activation = nn.ReLU(inplace=False)
         elif act == 'prelu':
             self.activation = nn.PReLU(out_chan)
         elif act == 'elu':
-            self.activation = nn.ELU(inplace=True)
+            self.activation = nn.ELU(inplace=False)
         else:
             raise
 
@@ -128,21 +129,21 @@ class UNet3D(nn.Module):
             self.out_tr = OutputTransition(64, out_channels)
 
     def forward(self, x):
-        self.out64, self.skip_out64 = self.down_tr64(x)
-        self.out128,self.skip_out128 = self.down_tr128(self.out64)
-        self.out256,self.skip_out256 = self.down_tr256(self.out128)
-        self.out512,self.skip_out512 = self.down_tr512(self.out256)
+        out64, skip_out64 = self.down_tr64(x)
+        out128, skip_out128 = self.down_tr128(out64)
+        out256, skip_out256 = self.down_tr256(out128)
+        out512, skip_out512 = self.down_tr512(out256)
 
-        self.out_up_256 = self.up_tr256(self.out512,self.skip_out256)
-        self.out_up_128 = self.up_tr128(self.out_up_256, self.skip_out128)
-        self.out_up_64 = self.up_tr64(self.out_up_128, self.skip_out64)
+        out_up_256 = self.up_tr256(out512, skip_out256)
+        out_up_128 = self.up_tr128(out_up_256, skip_out128)
+        out_up_64 = self.up_tr64(out_up_128, skip_out64)
 
         if self.feats_output:
-            return self.out512, self.out_up_64
+            return out512, out_up_64
 
-        self.out = self.out_tr(self.out_up_64)
-        # self.out = F.interpolate(self.out, size=x.size()[2:], mode='trilinear')
-        return self.out
+        out = self.out_tr(out_up_64)
+        # out = F.interpolate(out, size=x.size()[2:], mode='trilinear')
+        return out
 
     # def load_weights(self, weights):
     #     model_dict = weights["net"]

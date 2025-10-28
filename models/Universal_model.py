@@ -1,11 +1,6 @@
-from typing import Sequence, Tuple, Type, Union
-
-import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-import torch.utils.checkpoint as checkpoint
-from torch.nn import LayerNorm
 from .Unet import UNet3D
 
 
@@ -19,12 +14,12 @@ class Universal_model(nn.Module):
         self.backbone = UNet3D(in_channels=in_channels, feats_output=True)
         self.precls_conv = nn.Sequential(
             nn.GroupNorm(16, 64),
-            nn.ReLU(inplace=True),
+            nn.ReLU(inplace=False),
             nn.Conv3d(64, 8, kernel_size=1)
         )
         self.GAP = nn.Sequential(
             nn.GroupNorm(16, 512),
-            nn.ReLU(inplace=True),
+            nn.ReLU(inplace=False),
             torch.nn.AdaptiveAvgPool3d((1,1,1)),
             nn.Conv3d(512, 256, kernel_size=1, stride=1, padding=0)
             )

@@ -223,6 +223,11 @@ def name_with_key_formatter(metadict: dict, *args):
     return {"subject": f"{subject}", "idx": key_name}
 
 
+def set_requires_grad(module: torch.nn.Module, flag: bool):
+    for p in module.parameters():
+        p.requires_grad_(flag)
+
+
 @dataclass(frozen=True)
 class NameValuePair:
     name: str
