@@ -1,29 +1,57 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from .Unet import UNet3D
 
+from .Unet import UNet3D
+from .swin_unetr import SwinUNETR
 
 
 class Universal_model(nn.Module):
     def __init__(
-        self, out_channels, in_channels=1, encoding = 'rand_embedding', embedding_mapping=None):
+        self, out_channels, in_channels=1,
+            encoding = 'rand_embedding', embedding_mapping=None,
+            backbone='unet', img_size=None):
         # encoding: rand_embedding or word_embedding
         super().__init__()
 
-        self.backbone = UNet3D(in_channels=in_channels, feats_output=True)
-        self.precls_conv = nn.Sequential(
-            nn.GroupNorm(16, 64),
-            nn.ReLU(inplace=False),
-            nn.Conv3d(64, 8, kernel_size=1)
-        )
-        self.GAP = nn.Sequential(
-            nn.GroupNorm(16, 512),
-            nn.ReLU(inplace=False),
-            torch.nn.AdaptiveAvgPool3d((1,1,1)),
-            nn.Conv3d(512, 256, kernel_size=1, stride=1, padding=0)
+        if backbone == 'swinunetr':
+            self.backbone = SwinUNETR(
+                img_size=img_size,
+                in_channels=in_channels,
+                out_channels=out_channels,
+                feature_size=48,
+                drop_rate=0.0,
+                attn_drop_rate=0.0,
+                dropout_path_rate=0.0,
+                use_checkpoint=False,
+                feats_output = True
             )
-
+            self.precls_conv = nn.Sequential(
+                nn.GroupNorm(16, 48),
+                nn.ReLU(inplace=False),
+                nn.Conv3d(48, 8, kernel_size=1)
+            )
+            self.GAP = nn.Sequential(
+                nn.GroupNorm(16, 768),
+                nn.ReLU(inplace=False),
+                torch.nn.AdaptiveAvgPool3d((1,1,1)),
+                nn.Conv3d(768, 256, kernel_size=1, stride=1, padding=0)
+            )
+        elif backbone == 'unet':
+            self.backbone = UNet3D(in_channels=in_channels, feats_output=True)
+            self.precls_conv = nn.Sequential(
+                nn.GroupNorm(16, 64),
+                nn.ReLU(inplace=False),
+                nn.Conv3d(64, 8, kernel_size=1)
+            )
+            self.GAP = nn.Sequential(
+                nn.GroupNorm(16, 512),
+                nn.ReLU(inplace=False),
+                torch.nn.AdaptiveAvgPool3d((1, 1, 1)),
+                nn.Conv3d(512, 256, kernel_size=1, stride=1, padding=0)
+            )
+        else:
+            raise Exception('{} backbone is not implemented in current version'.format(backbone))
 
         self.encoding = encoding
 

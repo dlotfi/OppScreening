@@ -1,10 +1,36 @@
+import torch
 from monai.networks.nets import SwinUNETR as MONAI_SwinUNETR
 
 
 class SwinUNETR(MONAI_SwinUNETR):
     def __init__(self, *args, **kwargs):
         self.out_mapping = kwargs.pop('out_mapping', None)
+        self.feats_output = kwargs.pop('feats_output', False)
         super().__init__(*args, **kwargs)
+        if self.feats_output:
+            # If not remove it, the unused self.out layer do not get gradients, leading to the DDP error.
+            self.out = torch.nn.Identity()
+
+    def forward(self, x_in):
+        if not torch.jit.is_scripting() and not torch.jit.is_tracing():
+            self._check_input_size(x_in.shape[2:])
+        hidden_states_out = self.swinViT(x_in, self.normalize)
+        enc0 = self.encoder1(x_in)
+        enc1 = self.encoder2(hidden_states_out[0])
+        enc2 = self.encoder3(hidden_states_out[1])
+        enc3 = self.encoder4(hidden_states_out[2])
+        dec4 = self.encoder10(hidden_states_out[4])
+        dec3 = self.decoder5(dec4, hidden_states_out[3])
+        dec2 = self.decoder4(dec3, enc3)
+        dec1 = self.decoder3(dec2, enc2)
+        dec0 = self.decoder2(dec1, enc1)
+        out = self.decoder1(dec0, enc0)
+
+        if self.feats_output:
+            return dec4, out
+
+        logits = self.out(out)
+        return logits
 
     def load_weights(self, weights, logger=None):
         if logger is None:

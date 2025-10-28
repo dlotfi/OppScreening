@@ -37,7 +37,7 @@ class CheckpointSaver:
         if hasattr(model, 'module'):
             model = model.module
         if hasattr(model, 'load_weights'):
-            self.logger.info("Using custom load_weights method for model.")
+            self.logger.info(f"Using custom load_weights method of model '{model.__class__.__name__}'.")
             # Check if 'logger' is an argument of load_weights
             sig = inspect.signature(model.load_weights)
             if 'logger' in sig.parameters:

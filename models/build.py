@@ -65,13 +65,25 @@ def build_model(model_cfg, deterministic_algorithms):
             in_channels=in_channels,
             out_channels=num_classes,
             encoding=model_cfg.encoding or 'word_embedding',
-            embedding_mapping=model_cfg.embedding_mapping
+            embedding_mapping=model_cfg.embedding_mapping,
+            backbone='unet'
         )
         if deterministic_algorithms:
             for name, module in unet.backbone.named_children():
                 if 'down_tr' in name and hasattr(module, 'maxpool'):
                     module.maxpool = DeterministicPool3d(kernel_size=2, stride=2, padding=0, pool_type='max')
         return unet
+    elif model_name == 'suprem_universal_swinunetr':
+        swin_unetr = Universal_model(
+            in_channels=in_channels,
+            out_channels=num_classes,
+            encoding=model_cfg.encoding or 'word_embedding',
+            embedding_mapping=model_cfg.embedding_mapping,
+            backbone='swinunetr',
+            img_size=model_cfg.input_size
+        )
+        # todo: check deterministic algorithms support for SuPreM-SwinUNETR
+        return swin_unetr
     elif model_name == 'swinunetr':
         swin_unetr = SwinUNETR(
             img_size=model_cfg.input_size,
