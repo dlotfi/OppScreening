@@ -233,6 +233,7 @@ class SafeCropForegroundd(mt.CropForegroundd):
             source_key: str,
             margin: Sequence[int] | int = 0,
             min_size: Sequence[int] | int = 0,
+            keep_original_if_no_fg: bool = False,
     ):
         super().__init__(
             keys=keys,
@@ -241,9 +242,14 @@ class SafeCropForegroundd(mt.CropForegroundd):
             allow_smaller=True,
         )
         self.min_size = min_size
+        self.keep_original_if_no_fg = keep_original_if_no_fg
 
     def __call__(self, data: Mapping[Hashable, torch.Tensor], lazy: bool | None = None):
         d = dict(data)
+
+        # if the source_key contains no selectable area, return the whole image
+        if self.keep_original_if_no_fg and not self.cropper.select_fn(d[self.source_key]).any():
+            return d
 
         # 1) Compute initial bbox using MONAI's logic (includes k_divisible adjustment).
         box_start, box_end = self.cropper.compute_bounding_box(img=d[self.source_key])

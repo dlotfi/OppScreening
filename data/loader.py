@@ -8,6 +8,7 @@ from monai.data import Dataset, CacheDataset, DataLoader, partition_dataset, Per
 
 import data.transforms as t
 from data.persist import CompressedPersistentDataset
+from data.sampler import BalancedBatchSampler
 from utils import get_rank, get_world_size, Config, is_main_process
 
 
@@ -101,17 +102,53 @@ class PartitionedDataLoader(DataLoader, ABC):
                 )
         else:
             dataset = Dataset(data_partition, transform=compose_transform)
+
+        # Decide on balanced batch sampling
+        batch_sampler = None
+        sampler_cfg = self.split_config.sampler
+        if sampler_cfg and sampler_cfg.type == "balanced":
+            label_key = sampler_cfg.label_key or "category"
+            pos_fraction = float(sampler_cfg.pos_fraction or 0.5)
+            # Extract binary labels from the partition's raw items (pre-transform)
+            labels = []
+            for item in data_partition:
+                v = item.get(label_key, 0)
+                # Accept 0/1, bool, or truthy values; clamp to {0,1}
+                lbl = int(bool(v))
+                labels.append(1 if lbl == 1 else 0)
+            # may drop the last batch to keep the pos_fraction consistent
+            batch_sampler = BalancedBatchSampler(
+                labels=labels,
+                batch_size=batch_size,
+                pos_fraction=pos_fraction,
+                seed=seed,
+            )
+            logger.info(f"{self.__class__.__name__}:  Balanced sampling enabled "
+                        f"(label_key='{label_key}', pos_fraction={pos_fraction}, "
+                        f"num_batches={batch_sampler.num_batches}).")
+
         logger.info(f"{self.__class__.__name__}:  "
                     f"Number of samples: {len(dataset)}  "
                     f"Batch Size: {batch_size}")
-        super().__init__(
-            dataset=dataset,
-            batch_size=batch_size,
-            shuffle=shuffle,
-            num_workers=split_config.num_workers,
-            pin_memory=True,
-            persistent_workers=True
-        )
+
+        # Initialize DataLoader with or without batch_sampler
+        if batch_sampler is not None:
+            super().__init__(
+                dataset=dataset,
+                batch_sampler=batch_sampler,
+                num_workers=split_config.num_workers,
+                pin_memory=True,
+                persistent_workers=True
+            )
+        else:
+            super().__init__(
+                dataset=dataset,
+                batch_size=batch_size,
+                shuffle=shuffle,
+                num_workers=split_config.num_workers,
+                pin_memory=True,
+                persistent_workers=True
+            )
 
     @classmethod
     def _get_data_partition_for_current_process(cls, data_list, shuffle, seed, even_divisible):
