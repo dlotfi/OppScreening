@@ -451,6 +451,7 @@ class RenameItemsd(mt.MapTransform):
 class LogShaped(mt.DataStatsd):
     """
     A customized DataStatsd transform to simplify logging image shape for debugging.
+    Note that it does not work as intended in distributed training.
 
     Args:
         name: Logger name to use.
@@ -480,6 +481,7 @@ class LogShaped(mt.DataStatsd):
 class LogFileNamed(mt.DataStatsd):
     """
     A customized DataStatsd transform to simplify logging filename for debugging.
+    Note that it does not work as intended in distributed training.
 
     Args:
         name: logger name.

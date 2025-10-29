@@ -178,9 +178,13 @@ class PanTSSegTrainDataLoader(PanTSBaseDataLoader):
                 t.LogShaped(keys=image_key, name=self.logger.name, prefix='Cropped ROI Image') if self.debug else None,
             ]) if self.num_crop_rois > 0 else None,
             # Pad if smaller than min_size
-            mt.SpatialPadd(
-                keys=image_key + mask_key, spatial_size=self.cfg.preprocess.min_size, mode='constant'
-            ) if self.cfg.preprocess.min_size else None,
+            t.StaticCompose([
+                mt.SpatialPadd(
+                    keys=image_key + mask_key, spatial_size=self.cfg.preprocess.min_size, mode='constant'
+                ),
+                # DEBUGGING: Log image shape after padding
+                t.LogShaped(keys=image_key, name=self.logger.name, prefix='Padded Image') if self.debug else None,
+            ]) if self.cfg.preprocess.min_size else None,
             # Random patch sampling
             t.RandomPatchd(
                 keys=image_key + mask_key,
