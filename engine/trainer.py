@@ -186,6 +186,7 @@ class DefaultTrainer:
         for key, model, criterion, optimizer in \
             self.key_iterator(self.model, self.criterion, self.optimizer, include_key=True, only_shared_keys=True):
             model.train()
+            optimizer.zero_grad()
             images = batch_data['image'].to(self.device)
             labels = batch_data[self.label_key].to(self.device)
             with torch.amp.autocast(self.device.type):

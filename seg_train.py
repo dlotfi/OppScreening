@@ -2,11 +2,10 @@ import _suppress_warnings
 from engine import DefaultTrainer, parse_args_and_launch
 from seg_eval import SegEvaluator
 from seg_multi_eval import SegMultiLabelEvaluator
-from cls_train import ClsTrainer
 from utils import load_config
 
 
-class SegTrainer(ClsTrainer):
+class SegTrainer(DefaultTrainer):
     def __init__(self, cfg, **kwargs):
         super().__init__(cfg, label_key='mask', **kwargs)
 
@@ -17,14 +16,6 @@ class SegTrainer(ClsTrainer):
         return evaluator_class(
             cfg, logger=logger, debug=debug, seed=seed, device=device, model=model, no_progress=no_progress,
             output_results=False, eval_loader=eval_loader)
-
-    def get_train_batch_stats(self, batch_data):
-        return DefaultTrainer.get_train_batch_stats(self, batch_data)
-
-    @classmethod
-    def format_stats_for_log(cls, stats_list):
-        return DefaultTrainer.format_stats_for_log(stats_list)
-
 
 def main(args):
     cfg = load_config(args.config_file, args.opts)
