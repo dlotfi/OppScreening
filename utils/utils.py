@@ -201,7 +201,7 @@ def key_iterator(
         only_shared_keys: If True, only yield keys that are present in all dictionaries.
     """
     if not keys:
-        yield (None, *dicts) if include_key else tuple(dicts)
+        yield (None, *dicts) if include_key else tuple(dicts) if len(dicts) > 1 else dicts[0]
         return
     for k in keys:
         vals = tuple(None if d is None else
