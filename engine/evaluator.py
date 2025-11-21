@@ -9,7 +9,7 @@ from data import get_eval_loader
 from models import build_model, create_ddp_model
 from losses import build_loss
 from metrics import MetricBase, CumulativeIterationMetricWrapper
-from utils import get_torch_device, setup_logger, set_deterministic, NameValuePair, Config, PBar
+from utils import get_torch_device, setup_logger, set_deterministic, NameValuePair, Config, PBar, key_iterator
 from .checkpoint import CheckpointSaver
 
 
@@ -20,6 +20,8 @@ class DefaultEvaluator:
         for key, value in kwargs.items():
             setattr(self, key, value)
         # Initialize those not provided
+        if not hasattr(self, "keys"):
+            self.keys = []
         if not hasattr(self, "debug"):
             self.debug = False
         if not hasattr(self, "output_results"):
@@ -37,14 +39,18 @@ class DefaultEvaluator:
             self.eval_loader = self.build_eval_loader(
                 self.cfg, self.logger, self.device, self.debug)
         if not hasattr(self, "model"):
-            self.model = self.build_model(self.cfg).to(self.device)
-            self.model = create_ddp_model(self.model)
+            self.model = self.build_model(self.cfg)
+            for key, m in self.key_iterator(self.model, include_key=True):
+                if key is not None:
+                    self.model[key] = create_ddp_model(m.to(self.device))
+                else:
+                    self.model = create_ddp_model(m.to(self.device))
             checkpoint_saver = self.build_checkpoint_saver(self.cfg, self.logger)
             ckpt_path = kwargs.get("ckpt_path", None) or self.cfg.model.weights_path
-            if ckpt_path:
-                checkpoint_saver.load(ckpt_path, self.model, just_model_state=True)
-            else:
+            if not ckpt_path:
                 raise ValueError("No checkpoint path provided")
+            for model, ckpt_path in self.key_iterator(self.model, ckpt_path):
+                checkpoint_saver.load(ckpt_path, model, just_model_state=True)
         if not hasattr(self, "metrics"):
             self.metrics = self.build_metrics(self.cfg, self.eval_loader.category_names)
 
@@ -68,6 +74,9 @@ class DefaultEvaluator:
     def build_metrics(cls, cfg, category_names) -> List[MetricBase]:
         loss = build_loss(cfg.eval.loss, cfg.deterministic_algorithms)
         return [CumulativeIterationMetricWrapper(LossMetric(loss), name="Loss")]
+
+    def key_iterator(self, *args, include_key: bool = False, only_shared_keys: bool = False):
+        return key_iterator(self.keys, *args, include_key=include_key, only_shared_keys=only_shared_keys)
 
     def get_main_metric_name_value(self, metrics_data) -> NameValuePair:
         main_metric = self.metrics[0]

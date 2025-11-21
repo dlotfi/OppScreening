@@ -13,7 +13,7 @@ from utils import name_with_key_formatter, load_config
 
 class TumorGANEvaluator(DefaultEvaluator):
     def __init__(self, cfg, only_generate: bool = False, **kwargs):
-        super().__init__(cfg, **kwargs)
+        super().__init__(cfg, keys=["Gen", "Seg"], **kwargs)
         assert len(self.cfg.model.Gen.organs) == self.cfg.model.Gen.num_classes, \
             "The number of generator's output channels must match the number of target organs."
         self.only_generate = only_generate

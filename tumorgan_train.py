@@ -59,7 +59,7 @@ class TumorGANTrainer(DefaultTrainer):
         eval_loader = cls.build_eval_loader(cfg, logger, device, debug)
         return TumorGANEvaluator(
             cfg, logger=logger, debug=debug, seed=seed, device=device, model=model, no_progress=no_progress,
-            output_results=True, eval_loader=eval_loader)
+            output_results=False, eval_loader=eval_loader)
 
     @classmethod
     def format_stats_for_log(cls, stats_list):
