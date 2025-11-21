@@ -5,15 +5,14 @@ import random
 import numpy as np
 
 
-def stratified_sampler(input_file, output_file, train_count, test_count, val_count, prioritize_tumor, seed):
+def stratified_sampler(input_file, output_file, train_count, test_count, val_count, seed,
+                      train_tumor_pct=None, val_tumor_pct=None, test_tumor_pct=None):
     """
     Sample fixed counts for TRAIN/VALIDATION/TEST.
-    - Always sample a combined pool of size (train_count + val_count) from the input TRAIN split
-      using 'prioritize_tumor' to control how this sampling is performed.
-    - Split that combined pool into TRAIN and VALIDATION for the output while preserving the
-      phase distribution ('ct phase') and tumor/non-tumor ratio of the combined pool.
-    - Sample TEST directly from the input TEST split (also controlled by 'prioritize_tumor').
-    - VALIDATION rows are re-labeled as 'VALIDATION' in the output CSV.
+    - Sample TRAIN and VALIDATION separately from the input TRAIN split.
+    - Sample TEST directly from the input TEST split.
+    - Optional tumor_pct parameters allow controlling tumor percentage per split (0-100).
+      If None, the split follows the source distribution.
     """
     # Set seeds for reproducibility
     random.seed(seed)
@@ -89,7 +88,16 @@ def stratified_sampler(input_file, output_file, train_count, test_count, val_cou
             floors[phase] += 1
         return floors  # Series indexed by 'ct phase' summing to n
 
-    def sample_split(df_split, n, prioritize_tumor):
+    def sample_split(df_split, n, tumor_pct=None, split_name=""):
+        """
+        Sample n rows from df_split.
+
+        Args:
+            df_split: DataFrame to sample from
+            n: Number of samples to draw
+            tumor_pct: Optional percentage (0-100) of tumor samples. If None, uses source distribution
+            split_name: Name of split for informative messages
+        """
         if n <= 0 or df_split.empty:
             return pd.DataFrame(columns=df_split.columns)
 
@@ -98,6 +106,13 @@ def stratified_sampler(input_file, output_file, train_count, test_count, val_cou
 
         sampled_parts = []
         rng_state = seed  # use provided seed
+        
+        total_tumor_requested = 0
+        total_tumor_available = 0
+        total_tumor_sampled = 0
+        total_non_tumor_requested = 0
+        total_non_tumor_available = 0
+        total_non_tumor_sampled = 0
 
         for phase, phase_target in phase_targets.items():
             phase_df = df_split[df_split['ct phase'] == phase]
@@ -107,12 +122,31 @@ def stratified_sampler(input_file, output_file, train_count, test_count, val_cou
             tumor_rows = phase_df[phase_df['tumor'] == 1]
             non_tumor_rows = phase_df[phase_df['tumor'] == 0]
 
-            if prioritize_tumor:
-                # Take as many tumor as possible up to phase_target
-                tumor_take = min(len(tumor_rows), phase_target)
-                non_take = phase_target - tumor_take
-                tumor_sample = tumor_rows.sample(n=tumor_take, random_state=rng_state) if tumor_take > 0 else tumor_rows.iloc[0:0]
-                non_sample = non_tumor_rows.sample(n=min(non_take, len(non_tumor_rows)), random_state=rng_state) if non_take > 0 else non_tumor_rows.iloc[0:0]
+            if tumor_pct is not None:
+                # Use specified tumor percentage
+                tumor_target = int(round(phase_target * tumor_pct / 100.0))
+                non_target = phase_target - tumor_target
+                
+                total_tumor_requested += tumor_target
+                total_tumor_available += len(tumor_rows)
+                total_non_tumor_requested += non_target
+                total_non_tumor_available += len(non_tumor_rows)
+                
+                # Adjust for shortages
+                if len(tumor_rows) < tumor_target:
+                    tumor_target = len(tumor_rows)
+                    non_target = phase_target - tumor_target
+                if len(non_tumor_rows) < non_target:
+                    non_target = len(non_tumor_rows)
+                    tumor_target = phase_target - non_target
+                    if len(tumor_rows) < tumor_target:
+                        tumor_target = len(tumor_rows)
+                
+                total_tumor_sampled += tumor_target
+                total_non_tumor_sampled += non_target
+                
+                tumor_sample = tumor_rows.sample(n=tumor_target, random_state=rng_state) if tumor_target > 0 else tumor_rows.iloc[0:0]
+                non_sample = non_tumor_rows.sample(n=non_target, random_state=rng_state) if non_target > 0 else non_tumor_rows.iloc[0:0]
                 sampled = pd.concat([tumor_sample, non_sample])
             else:
                 # Preserve tumor ratio within this phase
@@ -132,7 +166,6 @@ def stratified_sampler(input_file, output_file, train_count, test_count, val_cou
                     tumor_target = phase_target - non_target
                     if len(tumor_rows) < tumor_target:
                         tumor_target = len(tumor_rows)
-                        # any remaining deficit cannot be filled; will fix later
 
                 tumor_sample = tumor_rows.sample(n=tumor_target, random_state=rng_state) if tumor_target > 0 else tumor_rows.iloc[0:0]
                 non_sample = non_tumor_rows.sample(n=non_target, random_state=rng_state) if non_target > 0 else non_tumor_rows.iloc[0:0]
@@ -152,89 +185,61 @@ def stratified_sampler(input_file, output_file, train_count, test_count, val_cou
 
         if len(result) > n:
             result = result.sample(n=n, random_state=rng_state)
+        
+        # Print informative messages if tumor percentage was requested but not met
+        if tumor_pct is not None and split_name:
+            actual_tumor_count = (result['tumor'] == 1).sum()
+            actual_tumor_pct = (actual_tumor_count / len(result) * 100) if len(result) > 0 else 0
+            
+            if abs(actual_tumor_pct - tumor_pct) > 0.5:  # More than 0.5% difference
+                print(f"\nWarning for {split_name} split:")
+                print(f"  Requested: {tumor_pct:.1f}% tumor ({tumor_pct * n / 100:.0f} tumor, {(100 - tumor_pct) * n / 100:.0f} non-tumor)")
+                print(f"  Available: {total_tumor_available} tumor, {total_non_tumor_available} non-tumor")
+                print(f"  Achieved: {actual_tumor_pct:.1f}% tumor ({actual_tumor_count} tumor, {len(result) - actual_tumor_count} non-tumor)")
+                
+                if total_tumor_available < total_tumor_requested:
+                    print(f"  → Insufficient tumor samples available (requested {total_tumor_requested}, available {total_tumor_available})")
+                if total_non_tumor_available < total_non_tumor_requested:
+                    print(f"  → Insufficient non-tumor samples available (requested {total_non_tumor_requested}, available {total_non_tumor_available})")
+        
         return result
-
-    # split a combined TRAIN sample into TRAIN/VALIDATION preserving phase and tumor ratios
-    def split_train_val_preserving_phase_and_tumor(combined_df: pd.DataFrame, val_n: int):
-        if val_n <= 0 or combined_df.empty:
-            return combined_df.copy(), combined_df.iloc[0:0].copy()
-
-        # Allocate validation counts per phase proportional to combined sample
-        phase_targets = _allocate_counts_by_phase(combined_df, val_n)
-
-        val_parts = []
-        rng_state = seed
-
-        for phase, phase_target in phase_targets.items():
-            if phase_target == 0:
-                continue
-            phase_df = combined_df[combined_df['ct phase'] == phase]
-            if phase_df.empty:
-                continue
-
-            tumor_rows = phase_df[phase_df['tumor'] == 1]
-            non_tumor_rows = phase_df[phase_df['tumor'] == 0]
-
-            total_phase = len(phase_df)
-            tumor_ratio = len(tumor_rows) / total_phase if total_phase else 0.0
-
-            # Target tumor/non-tumor within this phase for validation
-            tumor_target = int(round(tumor_ratio * phase_target))
-            non_target = phase_target - tumor_target
-
-            # Adjust for shortages within this phase
-            tumor_target = min(tumor_target, len(tumor_rows))
-            non_target = min(non_target, len(non_tumor_rows))
-
-            # If still deficit, fill from remaining within phase regardless of label
-            taken = tumor_target + non_target
-            if taken < phase_target:
-                remaining_needed = phase_target - taken
-                remaining_pool = phase_df.drop(
-                    pd.concat([tumor_rows.iloc[:tumor_target], non_tumor_rows.iloc[:non_target]]).index,
-                    errors='ignore'
-                )
-                if not remaining_pool.empty:
-                    fill = remaining_pool.sample(n=min(remaining_needed, len(remaining_pool)), random_state=rng_state)
-                    extra = fill
-                else:
-                    extra = phase_df.iloc[0:0]
-            else:
-                extra = phase_df.iloc[0:0]
-
-            tumor_sample = tumor_rows.sample(n=tumor_target, random_state=rng_state) if tumor_target > 0 else tumor_rows.iloc[0:0]
-            non_sample = non_tumor_rows.sample(n=non_target, random_state=rng_state) if non_target > 0 else non_tumor_rows.iloc[0:0]
-            val_phase = pd.concat([tumor_sample, non_sample, extra])
-            # If slight overshoot due to fill > needed, trim
-            if len(val_phase) > phase_target:
-                val_phase = val_phase.sample(n=phase_target, random_state=rng_state)
-            val_parts.append(val_phase)
-
-        val_df = pd.concat(val_parts) if val_parts else combined_df.iloc[0:0].copy()
-
-        # Due to rounding across phases, fix global under/over selection
-        if len(val_df) < val_n:
-            remaining_needed = val_n - len(val_df)
-            remainder_pool = combined_df.drop(val_df.index, errors='ignore')
-            if not remainder_pool.empty:
-                top_up = remainder_pool.sample(n=min(remaining_needed, len(remainder_pool)), random_state=rng_state)
-                val_df = pd.concat([val_df, top_up])
-        if len(val_df) > val_n:
-            val_df = val_df.sample(n=val_n, random_state=rng_state)
-
-        train_df_local = combined_df.drop(val_df.index, errors='ignore')
-        return train_df_local, val_df
 
     train_df = df[df['split'] == 'TRAIN']
     test_df = df[df['split'] == 'TEST']
 
-    # Always: sample combined from TRAIN, then split into TRAIN/VAL
-    combined_needed = train_count + val_count
-    combined_train_sample = sample_split(train_df, combined_needed, prioritize_tumor=prioritize_tumor)
-    sampled_train, sampled_val = split_train_val_preserving_phase_and_tumor(combined_train_sample, val_count)
+    # Decide sampling order based on tumor percentage specifications
+    # If val_tumor_pct is specified but train_tumor_pct is not, sample validation first
+    if val_tumor_pct is not None and train_tumor_pct is None:
+        # Sample VALIDATION first to fulfill requested percentage
+        sampled_val = sample_split(train_df, val_count, tumor_pct=val_tumor_pct, split_name="VALIDATION")
 
-    # TEST sampling remains stratified per 'prioritize_tumor'
-    sampled_test = sample_split(test_df, test_count, prioritize_tumor)
+        # Remove sampled VALIDATION rows and sample TRAIN from the remainder
+        remaining_train_df = train_df.drop(sampled_val.index, errors='ignore')
+
+        # Check if we have enough remaining samples for train
+        if train_count > len(remaining_train_df):
+            print(f"\nWarning: Requested {train_count} TRAIN samples, but only {len(remaining_train_df)} remain after VALIDATION sampling.")
+            print(f"  Adjusting TRAIN count to {len(remaining_train_df)}.")
+            train_count = len(remaining_train_df)
+
+        sampled_train = sample_split(remaining_train_df, train_count, tumor_pct=train_tumor_pct, split_name="TRAIN")
+    else:
+        # Default: Sample TRAIN first, then VALIDATION from the remainder
+        sampled_train = sample_split(train_df, train_count, tumor_pct=train_tumor_pct, split_name="TRAIN")
+
+        # Remove sampled TRAIN rows and sample VALIDATION from the remainder
+        remaining_train_df = train_df.drop(sampled_train.index, errors='ignore')
+
+        # Check if we have enough remaining samples for validation
+        if val_count > len(remaining_train_df):
+            print(f"\nWarning: Requested {val_count} VALIDATION samples, but only {len(remaining_train_df)} remain after TRAIN sampling.")
+            print(f"  Adjusting VALIDATION count to {len(remaining_train_df)}.")
+            val_count = len(remaining_train_df)
+
+        sampled_val = sample_split(remaining_train_df, val_count, tumor_pct=val_tumor_pct, split_name="VALIDATION")
+
+    # TEST sampling
+    sampled_test = sample_split(test_df, test_count, tumor_pct=test_tumor_pct, split_name="TEST")
 
     # Relabel validation split and finalize
     parts = [sampled_train]
@@ -270,8 +275,7 @@ def stratified_sampler(input_file, output_file, train_count, test_count, val_cou
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(
         description="""
-        Sample fixed counts for TRAIN, VALIDATION (drawn from TRAIN), and TEST splits while optionally preserving tumor ratio
-        (or prioritizing tumor cases).
+        Sample fixed counts for TRAIN, VALIDATION (drawn from TRAIN), and TEST splits.
         """
     )
     parser.add_argument('--input-file', type=str, help='Path to the input CSV file.')
@@ -280,8 +284,12 @@ if __name__ == '__main__':
     parser.add_argument('--test-count', type=int, help='Number of TEST samples to select.')
     parser.add_argument('--val-count', type=int, default=0,
                         help="Number of VALIDATION samples to draw from TRAIN split (re-labeled as 'VALIDATION' in output).")
-    parser.add_argument('--prioritize-tumor', action='store_true',
-        help='If set, prioritize tumor rows when filling each split quota.')
+    parser.add_argument('--train-tumor-pct', type=float, default=None,
+        help='Percentage of tumor samples in TRAIN split (0-100). If not specified, follows source TRAIN distribution.')
+    parser.add_argument('--val-tumor-pct', type=float, default=None,
+        help='Percentage of tumor samples in VALIDATION split (0-100). If not specified, follows source TRAIN distribution.')
+    parser.add_argument('--test-tumor-pct', type=float, default=None,
+        help='Percentage of tumor samples in TEST split (0-100). If not specified, follows source TEST distribution.')
     parser.add_argument('--seed', type=int, default=42, help='Random seed for reproducible sampling.')
 
     args = parser.parse_args()
@@ -290,6 +298,14 @@ if __name__ == '__main__':
     if args.train_count < 0 or args.test_count < 0 or args.val_count < 0:
         print("Error: train_count, test_count, and val_count must be non-negative integers.", file=sys.stderr)
         sys.exit(1)
+    
+    # Validate tumor percentages
+    for pct_name, pct_val in [('train-tumor-pct', args.train_tumor_pct), 
+                               ('val-tumor-pct', args.val_tumor_pct),
+                               ('test-tumor-pct', args.test_tumor_pct)]:
+        if pct_val is not None and (pct_val < 0 or pct_val > 100):
+            print(f"Error: --{pct_name} must be between 0 and 100.", file=sys.stderr)
+            sys.exit(1)
 
     stratified_sampler(
         args.input_file,
@@ -297,6 +313,8 @@ if __name__ == '__main__':
         args.train_count,
         args.test_count,
         args.val_count,
-        args.prioritize_tumor,
-        args.seed
+        args.seed,
+        args.train_tumor_pct,
+        args.val_tumor_pct,
+        args.test_tumor_pct
     )
