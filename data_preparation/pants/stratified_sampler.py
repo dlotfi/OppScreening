@@ -5,14 +5,19 @@ import random
 import numpy as np
 
 
-def stratified_sampler(input_file, output_file, train_count, test_count, val_count, seed,
-                      train_tumor_pct=None, val_tumor_pct=None, test_tumor_pct=None):
+def stratified_sampler(input_file, output_file, seed,
+                       train_count, train_tumor_pct,
+                       val_count, val_tumor_pct,
+                       meta_val_count, meta_val_tumor_pct,
+                       test_count, test_tumor_pct):
     """
-    Sample fixed counts for TRAIN/VALIDATION/TEST.
-    - Sample TRAIN and VALIDATION separately from the input TRAIN split.
+    Sample fixed counts for TRAIN/VALIDATION/META-VALIDATION/TEST.
+    - Sample TRAIN, VALIDATION, and META-VALIDATION from the input TRAIN split.
     - Sample TEST directly from the input TEST split.
     - Optional tumor_pct parameters allow controlling tumor percentage per split (0-100).
       If None, the split follows the source distribution.
+    - Default priority: META-VALIDATION → VALIDATION → TRAIN (when tumor_pct specified)
+    - Splits without tumor_pct specified get lowest priority.
     """
     # Set seeds for reproducibility
     random.seed(seed)
@@ -58,17 +63,17 @@ def stratified_sampler(input_file, output_file, train_count, test_count, val_cou
     print("-" * 35)
 
     # --- Validate availability ---
-    # Replace previous per-split required loop to account for VAL from TRAIN
+    # Replace previous per-split required loop to account for VAL and META-VAL from TRAIN
     available_train = (df['split'] == 'TRAIN').sum()
     available_test = (df['split'] == 'TEST').sum()
 
-    if (train_count + val_count) > available_train:
-        print(f"Error: Requested TRAIN ({train_count}) + VALIDATION ({val_count}) exceeds available TRAIN rows ({available_train}).", file=sys.stderr)
+    if (train_count + val_count + meta_val_count) > available_train:
+        print(f"Error: Requested TRAIN ({train_count}) + VALIDATION ({val_count}) + META-VALIDATION ({meta_val_count}) exceeds available TRAIN rows ({available_train}).", file=sys.stderr)
         sys.exit(1)
     if test_count > available_test:
         print(f"Error: Requested {test_count} TEST rows but only {available_test} available.", file=sys.stderr)
         sys.exit(1)
-    if available_train == 0 and (train_count + val_count) > 0:
+    if available_train == 0 and (train_count + val_count + meta_val_count) > 0:
         print("Error: No rows with split 'TRAIN' found.", file=sys.stderr)
         sys.exit(1)
     if available_test == 0 and test_count > 0:
@@ -207,46 +212,74 @@ def stratified_sampler(input_file, output_file, train_count, test_count, val_cou
     train_df = df[df['split'] == 'TRAIN']
     test_df = df[df['split'] == 'TEST']
 
-    # Decide sampling order based on tumor percentage specifications
-    # If val_tumor_pct is specified but train_tumor_pct is not, sample validation first
-    if val_tumor_pct is not None and train_tumor_pct is None:
-        # Sample VALIDATION first to fulfill requested percentage
-        sampled_val = sample_split(train_df, val_count, tumor_pct=val_tumor_pct, split_name="VALIDATION")
+    # Determine sampling order based on tumor percentage specifications
+    # Priority: META-VALIDATION → VALIDATION → TRAIN (default)
+    # Splits without tumor_pct specified get lowest priority
 
-        # Remove sampled VALIDATION rows and sample TRAIN from the remainder
-        remaining_train_df = train_df.drop(sampled_val.index, errors='ignore')
+    sampling_order = []
 
-        # Check if we have enough remaining samples for train
-        if train_count > len(remaining_train_df):
-            print(f"\nWarning: Requested {train_count} TRAIN samples, but only {len(remaining_train_df)} remain after VALIDATION sampling.")
-            print(f"  Adjusting TRAIN count to {len(remaining_train_df)}.")
-            train_count = len(remaining_train_df)
+    # Build priority list
+    priority_splits = []
+    no_pct_splits = []
 
-        sampled_train = sample_split(remaining_train_df, train_count, tumor_pct=train_tumor_pct, split_name="TRAIN")
-    else:
-        # Default: Sample TRAIN first, then VALIDATION from the remainder
-        sampled_train = sample_split(train_df, train_count, tumor_pct=train_tumor_pct, split_name="TRAIN")
+    # Default priority order when tumor_pct is specified
+    default_order = [
+        ('META-VALIDATION', meta_val_count, meta_val_tumor_pct),
+        ('VALIDATION', val_count, val_tumor_pct),
+        ('TRAIN', train_count, train_tumor_pct)
+    ]
 
-        # Remove sampled TRAIN rows and sample VALIDATION from the remainder
-        remaining_train_df = train_df.drop(sampled_train.index, errors='ignore')
+    for split_name, count, tumor_pct in default_order:
+        if count > 0:
+            if tumor_pct is not None:
+                priority_splits.append((split_name, count, tumor_pct))
+            else:
+                no_pct_splits.append((split_name, count, tumor_pct))
 
-        # Check if we have enough remaining samples for validation
-        if val_count > len(remaining_train_df):
-            print(f"\nWarning: Requested {val_count} VALIDATION samples, but only {len(remaining_train_df)} remain after TRAIN sampling.")
-            print(f"  Adjusting VALIDATION count to {len(remaining_train_df)}.")
-            val_count = len(remaining_train_df)
+    # Combine: priority splits first, then no-pct splits
+    sampling_order = priority_splits + no_pct_splits
 
-        sampled_val = sample_split(remaining_train_df, val_count, tumor_pct=val_tumor_pct, split_name="VALIDATION")
+    # Sample in priority order
+    sampled_splits = {}
+    remaining_df = train_df.copy()
+
+    for split_name, count, tumor_pct in sampling_order:
+        if count > 0:
+            # Check if we have enough remaining samples
+            if count > len(remaining_df):
+                print(f"\nWarning: Requested {count} {split_name} samples, but only {len(remaining_df)} remain after previous sampling.")
+                print(f"  Adjusting {split_name} count to {len(remaining_df)}.")
+                count = len(remaining_df)
+
+            sampled = sample_split(remaining_df, count, tumor_pct=tumor_pct, split_name=split_name)
+            sampled_splits[split_name] = sampled
+
+            # Remove sampled rows from remaining pool
+            remaining_df = remaining_df.drop(sampled.index, errors='ignore')
+        else:
+            sampled_splits[split_name] = pd.DataFrame(columns=train_df.columns)
+
+    # Ensure all splits are present
+    sampled_train = sampled_splits.get('TRAIN', pd.DataFrame(columns=train_df.columns))
+    sampled_val = sampled_splits.get('VALIDATION', pd.DataFrame(columns=train_df.columns))
+    sampled_meta_val = sampled_splits.get('META-VALIDATION', pd.DataFrame(columns=train_df.columns))
 
     # TEST sampling
     sampled_test = sample_split(test_df, test_count, tumor_pct=test_tumor_pct, split_name="TEST")
 
-    # Relabel validation split and finalize
+    # Relabel splits and finalize
     parts = [sampled_train]
+
     if not sampled_val.empty:
         val_out = sampled_val.copy()
         val_out.loc[:, 'split'] = 'VALIDATION'
         parts.append(val_out)
+
+    if not sampled_meta_val.empty:
+        meta_val_out = sampled_meta_val.copy()
+        meta_val_out.loc[:, 'split'] = 'META-VALIDATION'
+        parts.append(meta_val_out)
+
     parts.append(sampled_test)
 
     final_df = pd.concat(parts, ignore_index=True)
@@ -256,7 +289,7 @@ def stratified_sampler(input_file, output_file, train_count, test_count, val_cou
     else:
         final_df = final_df.sort_values(by='PanTS ID').reset_index(drop=True)
         final_df.to_csv(output_file, index=False)
-        print(f"\nSuccessfully sampled TRAIN={len(sampled_train)} VALIDATION={len(sampled_val)} TEST={len(sampled_test)} (total {len(final_df)}).")
+        print(f"\nSuccessfully sampled TRAIN={len(sampled_train)} VALIDATION={len(sampled_val)} META-VALIDATION={len(sampled_meta_val)} TEST={len(sampled_test)} (total {len(final_df)}).")
         print(f"Sampled data saved to '{output_file}'")
 
     # --- Sampled Distribution ---
@@ -275,19 +308,29 @@ def stratified_sampler(input_file, output_file, train_count, test_count, val_cou
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(
         description="""
-        Sample fixed counts for TRAIN, VALIDATION (drawn from TRAIN), and TEST splits.
+        Sample fixed counts for TRAIN, VALIDATION, META-VALIDATION (all drawn from input TRAIN), and TEST splits.
+        Priority: META-VALIDATION → VALIDATION → TRAIN (when tumor percentage specified).
+        Splits without tumor percentage get lowest priority and preserve source distribution.
         """
     )
-    parser.add_argument('--input-file', type=str, help='Path to the input CSV file.')
-    parser.add_argument('--output-file', type=str, help='Path to save the sampled CSV file.')
-    parser.add_argument('--train-count', type=int, help='Number of TRAIN samples to select.')
-    parser.add_argument('--test-count', type=int, help='Number of TEST samples to select.')
+    parser.add_argument('--input-file', type=str,
+        help='Path to the input CSV file.')
+    parser.add_argument('--output-file', type=str,
+        help='Path to save the sampled CSV file.')
+    parser.add_argument('--train-count', type=int,
+        help='Number of TRAIN samples to select.')
+    parser.add_argument('--test-count', type=int,
+        help='Number of TEST samples to select.')
     parser.add_argument('--val-count', type=int, default=0,
-                        help="Number of VALIDATION samples to draw from TRAIN split (re-labeled as 'VALIDATION' in output).")
+        help="Number of VALIDATION samples to draw from TRAIN split (re-labeled as 'VALIDATION' in output).")
+    parser.add_argument('--meta-val-count', type=int, default=0,
+        help="Number of META-VALIDATION samples to draw from TRAIN split (re-labeled as 'META-VALIDATION' in output).")
     parser.add_argument('--train-tumor-pct', type=float, default=None,
         help='Percentage of tumor samples in TRAIN split (0-100). If not specified, follows source TRAIN distribution.')
     parser.add_argument('--val-tumor-pct', type=float, default=None,
         help='Percentage of tumor samples in VALIDATION split (0-100). If not specified, follows source TRAIN distribution.')
+    parser.add_argument('--meta-val-tumor-pct', type=float, default=None,
+        help='Percentage of tumor samples in META-VALIDATION split (0-100). If not specified, follows source TRAIN distribution.')
     parser.add_argument('--test-tumor-pct', type=float, default=None,
         help='Percentage of tumor samples in TEST split (0-100). If not specified, follows source TEST distribution.')
     parser.add_argument('--seed', type=int, default=42, help='Random seed for reproducible sampling.')
@@ -295,26 +338,29 @@ if __name__ == '__main__':
     args = parser.parse_args()
 
     # Basic validation
-    if args.train_count < 0 or args.test_count < 0 or args.val_count < 0:
-        print("Error: train_count, test_count, and val_count must be non-negative integers.", file=sys.stderr)
+    if args.train_count < 0 or args.test_count < 0 or args.val_count < 0 or args.meta_val_count < 0:
+        print("Error: train_count, test_count, val_count, and meta_val_count must be non-negative integers.", file=sys.stderr)
         sys.exit(1)
     
     # Validate tumor percentages
     for pct_name, pct_val in [('train-tumor-pct', args.train_tumor_pct), 
                                ('val-tumor-pct', args.val_tumor_pct),
+                               ('meta-val-tumor-pct', args.meta_val_tumor_pct),
                                ('test-tumor-pct', args.test_tumor_pct)]:
         if pct_val is not None and (pct_val < 0 or pct_val > 100):
             print(f"Error: --{pct_name} must be between 0 and 100.", file=sys.stderr)
             sys.exit(1)
 
     stratified_sampler(
-        args.input_file,
-        args.output_file,
-        args.train_count,
-        args.test_count,
-        args.val_count,
-        args.seed,
-        args.train_tumor_pct,
-        args.val_tumor_pct,
-        args.test_tumor_pct
+        input_file=args.input_file,
+        output_file=args.output_file,
+        seed=args.seed,
+        train_count=args.train_count,
+        train_tumor_pct=args.train_tumor_pct,
+        val_count=args.val_count,
+        val_tumor_pct=args.val_tumor_pct,
+        meta_val_count=args.meta_val_count,
+        meta_val_tumor_pct=args.meta_val_tumor_pct,
+        test_count=args.test_count,
+        test_tumor_pct=args.test_tumor_pct
     )
