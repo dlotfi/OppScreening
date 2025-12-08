@@ -10,8 +10,8 @@ class SegTrainer(DefaultTrainer):
         super().__init__(cfg, label_key='mask', **kwargs)
 
     @classmethod
-    def build_evaluator(cls, cfg, logger, debug, seed, device, model, no_progress):
-        eval_loader = cls.build_eval_loader(cfg, logger, device, debug)
+    def _build_evaluator(cls, cfg, logger, debug, seed, device, model, no_progress):
+        eval_loader = cls._build_eval_loader(cfg, logger, device, debug)
         evaluator_class = SegMultiLabelEvaluator if cfg.eval.multi_label_segmentation else SegEvaluator
         return evaluator_class(
             cfg, logger=logger, debug=debug, seed=seed, device=device, model=model, no_progress=no_progress,

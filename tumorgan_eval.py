@@ -13,7 +13,7 @@ from utils import name_with_key_formatter, load_config
 
 class TumorGANEvaluator(DefaultEvaluator):
     def __init__(self, cfg, only_generate: bool = False, **kwargs):
-        super().__init__(cfg, keys=["Gen", "Seg"], **kwargs)
+        super().__init__(cfg, keys=["Gen", "Seg_Disc"], **kwargs)
         assert len(self.cfg.model.Gen.organs) == self.cfg.model.Gen.num_classes, \
             "The number of generator's output channels must match the number of target organs."
         self.only_generate = only_generate
@@ -32,25 +32,25 @@ class TumorGANEvaluator(DefaultEvaluator):
                 cfg,
                 netG=self.model["Gen"],
                 netD=None,
-                netSeg=self.model["Seg"],
+                netSeg=self.model["Seg_Disc"],
                 logger=self.logger,
                 mask_mapping=self.cfg.dataset.tgan_mapping,
-                seg_mapping=self.cfg.model.Seg.tgan_mapping,
-                seg_multi_label=self.cfg.model.Seg.multi_label,
+                seg_mapping=self.cfg.model.Seg_Disc.tgan_mapping,
+                seg_multi_label=self.cfg.model.Seg_Disc.multi_label,
                 gen_organs=self.cfg.model.Gen.organs,
             )
         self.category_names = self.eval_loader.category_names
         self.num_classes = len(self.category_names["SEG"])
 
     @classmethod
-    def build_model(cls, cfg):
+    def _build_model(cls, cfg):
         return {
             'Gen': build_model(cfg.model.Gen, cfg.deterministic_algorithms),
-            'Seg': build_model(cfg.model.Seg, cfg.deterministic_algorithms) if cfg.model.Seg else None,
+            'Seg_Disc': build_model(cfg.model.Seg_Disc, cfg.deterministic_algorithms) if cfg.model.Seg_Disc else None,
         }
 
     @classmethod
-    def build_metrics(cls, cfg, category_names):
+    def _build_metrics(cls, cfg, category_names):
         return [CumulativeMetric(name="Segmentation_Dice")]
 
     def _save_batch_results(self, batch_data, generated_images, generated_labels):
@@ -108,14 +108,14 @@ class TumorGANEvaluator(DefaultEvaluator):
             saver(sample_dict)
 
     @torch.no_grad()
-    def evaluate_batch(self, batch_data):
+    def _evaluate_batch(self, batch_data):
         image = batch_data["image"].to(self.device)
         mask = batch_data["mask"].to(self.device)
 
         with torch.amp.autocast(self.device.type):
             b, _, x, y, z = image.size()
 
-            fake_image, fake_label, _, _, _, dices_acc, proportions = \
+            fake_image, fake_label, _, _, dices_acc, proportions, _ = \
                 self.tgan(image, mask, mode='generate')
 
             if self.output_results:

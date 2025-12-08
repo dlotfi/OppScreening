@@ -6,10 +6,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from monai.inferers import sliding_window_inference
-from monai.metrics import DiceMetric
-from monai.transforms import AsDiscrete
-from monai.utils.enums import MetricReduction
-from monai.data import decollate_batch
+from monai.metrics import compute_dice
 from torch import nn
 
 from utils import Config, set_requires_grad
@@ -101,16 +98,15 @@ class TGAN(nn.Module):
             fake_loss = self._compute_fake_loss(fake_image, fake_label, mode)
 
             # 3. Segmentation for Discriminator
-            seg_loss, dices_acc = self._compute_discri_loss(fake_image, fake_label)
+            seg_loss, seg_logits = self._compute_discri_loss(fake_image, fake_label)
 
             with torch.no_grad():
-                # todo: is using model_infererSeg here necessary, as the fake_image size is the same as model input size?
-                seg_logits = self.model_infererSeg(fake_image)
-                _, _, proportions = self._turing_test(image, label, fake_image, fake_label, seg_logits)
-                dice_acc = torch.nanmean(dices_acc)
-                proportion = torch.nanmean(proportions)
+                # Calculate Dice ACC of the generated tumors for monitoring
+                dices_acc = self._compute_dices_acc(seg_logits, fake_label)
+                # Calculate per-sample proportions of the generated tumors for monitoring
+                proportions = self._turing_test(image, label, fake_image, fake_label, seg_logits)[2]
 
-            return fake_loss, seg_loss, dice_acc, proportion
+            return fake_loss, seg_loss, dices_acc, proportions
 
         if mode == "losses_D":
             self.netD.train()
@@ -137,21 +133,33 @@ class TGAN(nn.Module):
                 # fake_label: organ 1, real tumor 2, fake tumor 3
                 fake_image, fake_label = self._synthesize(image, label, difference)
 
+                # If only generating synthetic tumors without quality control
                 if self.model_infererSeg is None:
                     return fake_image, fake_label, None, None, None, None, None
 
                 # We want to merge the segmentation results to select the tumors that passing the Turing test
                 seg_logits = self.model_infererSeg(fake_image)
-                new_image, new_label, proportions = self._turing_test(image, label, fake_image, fake_label, seg_logits)
+                new_image, new_label, proportions, qc_passed = self._turing_test(
+                    image, label, fake_image, fake_label, seg_logits)
 
                 # Calculate Dice ACC of the generated tumors for monitoring
                 dices_acc = self._compute_dices_acc(seg_logits, fake_label)
 
-            return fake_image, fake_label, new_image, new_label, seg_logits, dices_acc, proportions
+            return fake_image, fake_label, new_image, new_label, dices_acc, proportions, qc_passed
 
         raise ValueError(f"Unsupported mode: {mode}")
 
     def _synthesize(self, image, label, difference=None):
+        """
+        Synthesize tumors for a batch of images and labels.
+        Args:
+            image: Tensor of shape (B, 1, X, Y, Z)
+            label: Tensor of shape (B, 1, X, Y, Z)
+            difference: Tensor of shape (B, 1, X, Y, Z), optional
+        Returns:
+            new_images: Tensor of shape (B, 1, X, Y, Z)
+            new_labels: Tensor of shape (B, 1, X, Y, Z)
+        """
         b, _, x, y, z = label.size()
         new_images, new_labels = [], []
         for i in range(b):
@@ -240,18 +248,16 @@ class TGAN(nn.Module):
         # loss = - torch.log(tumor_logit + 1e-6)
         loss = 1 - tumor_logit
 
-        # Calculate Dice ACC of the generated tumors for monitoring
-        dices_acc = self._compute_dices_acc(seg_logits, fake_label)
-
-        return loss, dices_acc
+        return loss, seg_logits
 
     @staticmethod
     @torch.no_grad()
     def _compute_dices_acc(logits, fake_label):
-        # seg logits 7 channels: liver: 1, liver tumor: 2, pancreas: 3, pancreas tumor: 4, kidney: 5, kidney tumor: 6
+        # seg logits 7 channels: 0: background, 1: liver, 2: liver tumor, 3: pancreas, 4: pancreas tumor, 5: kidney, 6: kidney tumor
+        # fake label: organ 1, real tumor 2, fake tumor 3
         segs = logits.argmax(1).unsqueeze(1)
         segs = TGAN._trans_label(segs)
-        # segs: organ 1, tumor 2
+        # segs: background 0, organ 1, tumor 2
 
         # # tumor label
         tumor_label = fake_label.clone()
@@ -259,28 +265,27 @@ class TGAN(nn.Module):
         # tumor_label[fake_label == 3] = 2
         tumor_label[fake_label < 2] = 0
         tumor_label[fake_label >= 2] = 2
+        # tumor_label: background 0, tumor 2
 
-        acc_func = DiceMetric(include_background=False, reduction=MetricReduction.NONE, get_not_nans=True)
-        post_label = AsDiscrete(to_onehot=3)
-        post_pred = AsDiscrete(argmax=False, to_onehot=3)
+        # compute_dice can handle single-channel class indices directly if num_classes is provided.
+        # The classes are background (0), organ (1), and tumor (2).
+        # With include_background=False, the output is for organ (index 0) and tumor (index 1).
+        # Handle cases where both prediction and ground truth for a class are empty.
+        # compute_dice with ignore_empty=False returns 1.0 in this case, which is desired.
+        acc = compute_dice(
+            y_pred=segs,
+            y=tumor_label,
+            include_background=False,
+            ignore_empty=False,
+            num_classes=3,
+        )
 
-        val_labels_list = decollate_batch(tumor_label)
-        val_labels_convert = [post_label(val_label_tensor) for val_label_tensor in val_labels_list]
-
-        val_outputs_list = decollate_batch(segs)
-        val_output_convert = [post_pred(val_pred_tensor) for val_pred_tensor in val_outputs_list]
-
-        acc_func.reset()
-        acc_func(y_pred=val_output_convert, y=val_labels_convert)
-        acc, not_nans = acc_func.aggregate()
-
-        # Class index 0 is organ, and class index 1 is tumor.
-        # We return the dice for the tumor class for each image in the batch.
+        # We return the dice for the tumor class (index 1) for each image in the batch.
         return acc[:, 1]
 
     @torch.no_grad()
     def _turing_test(self, image, label, fake_image, fake_label, seg_logits):
-        # seg logits 7 channels: liver: 1, liver tumor: 2, pancreas: 3, pancreas tumor: 4, kidney: 5, kidney tumor: 6
+        # seg logits 7 channels: 0: background, 1: liver, 2: liver tumor, 3: pancreas, 4: pancreas tumor, 5: kidney, 6: kidney tumor
         # seg -> organ/tumor prediction
         pred = seg_logits.argmax(1, keepdim=True)
         pred = TGAN._trans_label(pred)
@@ -295,12 +300,13 @@ class TGAN(nn.Module):
         proportions = pass_volume / fake_volume  # shape: (B,)
 
         # The fake tumors that passed the Turing test !!!
-        pass_mask = (proportions > self.qc_threshold).view(b, 1, 1, 1, 1)
+        qc_passed = proportions > self.qc_threshold
+        pass_mask = qc_passed.view(b, 1, 1, 1, 1)
 
         trans_back_label = self._trans_label_back(label, fake_label)
         new_image = torch.where(pass_mask, fake_image, image)
         new_label = torch.where(pass_mask, trans_back_label, label)
-        return new_image, new_label, proportions
+        return new_image, new_label, proportions, qc_passed
 
     @staticmethod
     def _trans_label(label):

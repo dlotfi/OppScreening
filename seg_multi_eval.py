@@ -13,7 +13,7 @@ class SegMultiLabelEvaluator(SegEvaluator):
         self.post_pred_transform = AsDiscrete(threshold=self.cfg.eval.threshold)
         self.target_class_index = self.cfg.dataset.roi_names.index(self.cfg.eval.target_class)
 
-    def get_main_metric_name_value(self, metrics_data) -> NameValuePair:
+    def _get_main_metric_name_value(self, metrics_data) -> NameValuePair:
         main_metric = self.metrics[0]  # DiceScoreMetric
         return main_metric.get_name_value(
             metrics_data[main_metric.name], average = Average.NONE, category_index=self.target_class_index)

@@ -21,7 +21,7 @@ class SegKDTrainer(SegTrainer):
         self.teacher_model.eval()
 
     @classmethod
-    def build_train_loader(cls, cfg, logger, seed, device, debug):
+    def _build_train_loader(cls, cfg, logger, seed, device, debug):
         kd_cfg = deepcopy(cfg)
         kd_cfg.dataset.ct_dir = cfg.teacher.ct_dir
         kd_cfg.dataset.image_postfix = cfg.teacher.image_postfix
@@ -33,7 +33,7 @@ class SegKDTrainer(SegTrainer):
         teacher_model_cfg.in_channels = cfg.teacher.in_channels
         return build_model(teacher_model_cfg, cfg.deterministic_algorithms)
 
-    def train_batch(self, batch_data):
+    def _train_batch(self, batch_data):
         self.model.train()
 
         self.optimizer.zero_grad()

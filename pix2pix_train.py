@@ -10,31 +10,31 @@ from utils import load_config
 
 class Pix2PixTrainer(DefaultTrainer):
     def __init__(self, cfg, **kwargs):
-        super().__init__(cfg, keys=["Gen", "Disc"], **kwargs)
+        super().__init__(cfg, keys=['Gen', 'Disc'], **kwargs)
 
     @classmethod
-    def build_model(cls, cfg):
+    def _build_model(cls, cfg):
         return {
             'Gen': build_model(cfg.model.Gen, cfg.deterministic_algorithms),
             'Disc': build_model(cfg.model.Disc, cfg.deterministic_algorithms)
         }
 
     @classmethod
-    def build_optimizer(cls, cfg, model):
+    def _build_optimizer(cls, cfg, model):
         return {
             'Gen': build_optimizer(cfg.train.optimizer, model['Gen'].parameters()),
             'Disc': build_optimizer(cfg.train.optimizer, model['Disc'].parameters())
         }
 
     @classmethod
-    def build_scheduler(cls, cfg, optimizer):
+    def _build_scheduler(cls, cfg, optimizer):
         return {
             'Gen': build_scheduler(cfg.train.scheduler, optimizer['Gen'], cfg.train.max_epochs),
             'Disc': build_scheduler(cfg.train.scheduler, optimizer['Disc'], cfg.train.max_epochs)
         }
 
     @classmethod
-    def build_loss(cls, cfg):
+    def _build_loss(cls, cfg):
         losses = {
             'Gen': build_loss(cfg.train.loss.Gen, cfg.deterministic_algorithms),
             'Disc': build_loss(cfg.train.loss.Disc, cfg.deterministic_algorithms)
@@ -47,13 +47,13 @@ class Pix2PixTrainer(DefaultTrainer):
         return losses
 
     @classmethod
-    def build_evaluator(cls, cfg, logger, debug, seed, device, model, no_progress):
-        eval_loader = cls.build_eval_loader(cfg, logger, device, debug)
+    def _build_evaluator(cls, cfg, logger, debug, seed, device, model, no_progress):
+        eval_loader = cls._build_eval_loader(cfg, logger, device, debug)
         return Pix2PixEvaluator(
             cfg, logger=logger, debug=debug, seed=seed, device=device, model=model["Gen"], no_progress=no_progress,
             output_results=False, eval_loader=eval_loader)
 
-    def train_batch(self, batch_data):
+    def _train_batch(self, batch_data):
         real_images = batch_data['image'].to(self.device)  # Target images
         masks = batch_data['mask'].to(self.device, dtype=real_images.dtype)  # Input masks
 

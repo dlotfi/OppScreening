@@ -238,14 +238,14 @@ class PBar:
     """
     Wrapper around tqdm progress bar that:
     - Can wrap an iterable and be used directly in a for-loop (like tqdm).
-    - Is a no-op on non-main processes, when tqdm is unavailable, or when suppressed.
+    - Is a no-op on non-main processes, when tqdm is unavailable.
     - Exposes update and close methods.
     - Can be used as a context manager to auto-close on exit.
     """
-    def __init__(self, iterable=None, total: int | None = None, desc: str = "", leave: bool = False, suppressed: bool = False):
+    def __init__(self, iterable=None, total: int | None = None, desc: str = "", leave: bool = False):
         self._iterable = iterable
         self._pbar = None
-        if not is_main_process() or suppressed:
+        if not is_main_process():
             return
         try:
             from tqdm.auto import tqdm

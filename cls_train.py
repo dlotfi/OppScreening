@@ -9,14 +9,14 @@ from utils import load_config, average_stats
 class ClsTrainer(DefaultTrainer):
 
     @classmethod
-    def build_evaluator(cls, cfg, logger, debug, seed, device, model, no_progress):
-        eval_loader = cls.build_eval_loader(cfg, logger, device, debug)
+    def _build_evaluator(cls, cfg, logger, debug, seed, device, model, no_progress):
+        eval_loader = cls._build_eval_loader(cfg, logger, device, debug)
         return ClsEvaluator(
             cfg, logger=logger, debug=debug, seed=seed, device=device, model=model, no_progress=no_progress,
             output_results=False, eval_loader=eval_loader)
 
-    def get_train_batch_stats(self, batch_data):
-        batch_stats = super().get_train_batch_stats(batch_data)
+    def _get_train_batch_stats(self, batch_data):
+        batch_stats = super()._get_train_batch_stats(batch_data)
         labels = batch_data['label']
         label_counts = torch.bincount(labels, minlength=self.cfg.model.num_classes)
         label_stats = {}
@@ -25,9 +25,8 @@ class ClsTrainer(DefaultTrainer):
         batch_stats['label_stats'] = label_stats
         return batch_stats
 
-    @classmethod
-    def format_stats_for_log(cls, stats_list):
-        stats_str = super().format_stats_for_log(stats_list)
+    def _format_stats_for_log(self, stats_list):
+        stats_str = super()._format_stats_for_log(stats_list)
         stats = average_stats(stats_list)
         label_stats = stats['label_stats']
         label_stats_str = ", ".join(f"{k}: {v:.1f}" for k, v in label_stats.items())

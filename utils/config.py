@@ -34,6 +34,18 @@ class Config(EasyDict):
             result[deepcopy(k, memo)] = deepcopy(v, memo)
         return result
 
+    def pop(self, key, *args):
+        """Override pop to handle missing keys correctly."""
+        if len(args) > 1:
+            raise TypeError(f"pop expected at most 2 arguments, got {len(args) + 1}")
+        if key in self:
+            delattr(self, key)
+            return dict.pop(self, key)
+        elif args:
+            return args[0]
+        else:
+            raise KeyError(key)
+
     def to_dict(self):
         """Return a JSON-serializable dictionary without the _default key."""
 

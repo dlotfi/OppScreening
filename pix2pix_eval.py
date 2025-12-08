@@ -15,7 +15,7 @@ class Pix2PixEvaluator(DefaultEvaluator):
         self.num_classes = len(self.category_names["SEG"])
 
     @classmethod
-    def build_metrics(cls, cfg, category_names):
+    def _build_metrics(cls, cfg, category_names):
         return [ImageQualityMetric(name="ImageQuality")]
 
     def _save_batch_results(self, batch_data, generated_images):
@@ -70,7 +70,7 @@ class Pix2PixEvaluator(DefaultEvaluator):
             saver(sample_dict)
 
     @torch.no_grad()
-    def evaluate_batch(self, batch_data):
+    def _evaluate_batch(self, batch_data):
         self.model.eval()
         real_images = batch_data['image'].to(self.device)   # Reference real images
         masks = batch_data['mask'].to(self.device, dtype=real_images.dtype)          # Shape: (B, C, H, W, D)

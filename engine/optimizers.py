@@ -26,7 +26,8 @@ def build_optimizer(optim_cfg, params):
             params,
             lr=optim_cfg.lr,
             weight_decay=optim_cfg.weight_decay or 0,
-            betas=tuple(optim_cfg.betas) if optim_cfg.betas is not None else (0.9, 0.999)
+            betas=tuple(optim_cfg.betas) if optim_cfg.betas is not None else (0.9, 0.999),
+            amsgrad=bool(optim_cfg.amsgrad)
         )
     else:
         raise ValueError(f'Optimizer {optim_cfg.name} not supported')

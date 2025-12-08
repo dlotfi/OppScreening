@@ -79,7 +79,7 @@ class SegEvaluator(DefaultEvaluator):
         return sample_dict
 
     @classmethod
-    def build_metrics(cls, cfg, category_names):
+    def _build_metrics(cls, cfg, category_names):
         return [
             DiceScoreMetric(name="Dice", category_names=category_names["SEG"]),
             ConfMatMetric(name="ConfMat", category_names=category_names["CLS"],
@@ -158,7 +158,7 @@ class SegEvaluator(DefaultEvaluator):
             csv_path, index=False, mode='a', header=not os.path.exists(csv_path))
 
     @torch.no_grad()
-    def evaluate_batch(self, batch_data):
+    def _evaluate_batch(self, batch_data):
         self.model.eval()
         images = batch_data['image'].to(self.device)  # Shape: (B, C, H, W, D)
 
