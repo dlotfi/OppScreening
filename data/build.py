@@ -23,7 +23,7 @@ def get_train_loader(cfg, logger, seed, device, debug):
             loader = ShenzhenSegTrainDataLoader(cfg, logger, seed, debug)
     elif cfg.dataset.name == "TriALS" and cfg.task == "Segmentation":
         loader = TriALSSegTrainDataLoader(cfg, logger, seed, debug)
-    elif cfg.dataset.name == "PanTS" and cfg.task in {"Segmentation", "Pix2Pix", "TumorGAN"}:
+    elif cfg.dataset.name == "PanTS" and cfg.task in {"Segmentation", "Pix2Pix", "TumorGAN", "SynthMetaSeg"}:
         loader = PanTSSegTrainDataLoader(cfg, logger, seed, debug)
     if loader is not None:
         return CudaPrefetcher(loader, device) if cfg.train.prefetch_data else loader
@@ -44,7 +44,7 @@ def get_eval_loader(cfg, logger, device, debug, keep_meta=False):
             loader = ShenzhenSegEvalDataLoader(cfg, logger, debug, keep_meta)
     elif cfg.dataset.name == "TriALS" and cfg.task == "Segmentation":
         loader = TriALSSegEvalDataLoader(cfg, logger, debug, keep_meta)
-    elif cfg.dataset.name == "PanTS" and cfg.task in {"Segmentation", "Pix2Pix", "TumorGAN"}:
+    elif cfg.dataset.name == "PanTS" and cfg.task in {"Segmentation", "Pix2Pix", "TumorGAN", "SynthMetaSeg"}:
         loader = PanTSSegEvalDataLoader(cfg, logger, debug, keep_meta)
     elif cfg.dataset.name == "Medical_Decathlon" and cfg.task == "Segmentation":
         loader = MedicalDecathlonSegEvalDataLoader(cfg, logger, debug, keep_meta)

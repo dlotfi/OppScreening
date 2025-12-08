@@ -149,6 +149,38 @@ class TGAN(nn.Module):
 
         raise ValueError(f"Unsupported mode: {mode}")
 
+    def combine_synthetic_mask(self, syn_mask, mask):
+        """
+        Combine synthetic tumor mask to real segmentation mask.
+        Args:
+            syn_mask: Tensor of shape (B, 1, X, Y, Z), synthetic mask from TGAN
+            mask: Tensor of shape (B, C, X, Y, Z), real segmentation mask from data-loader (C=1 if not multi-label)
+        Returns:
+            syn_mask_adapted: Tensor of shape (B, C, X, Y, Z), combined mask
+        """
+        # Determine the tumor mask index
+        seg_mapping_tensor = torch.tensor(self.seg_mapping, device=mask.device)
+        # Identify tumor classes (2, 4, 6)
+        is_tumor_class = (seg_mapping_tensor == 2) | (seg_mapping_tensor == 4) | (seg_mapping_tensor == 6)
+        tumor_mask_indices = torch.where(is_tumor_class)[0]
+
+        # As tumor type is not specified in syn_mask, currently only support one tumor mask index
+        assert len(tumor_mask_indices) == 1, "Currently only one mask index for tumor is supported."
+        tumor_mask_index = tumor_mask_indices.item()
+
+        syn_mask_adapted = mask.clone()
+        # syn_mask: organ 1, real tumor 2, fake tumor 3
+        if self.seg_multi_label:
+            # Replace tumor mask channel with syn_mask > 1
+            syn_mask_adapted[:, tumor_mask_index, ...] = (syn_mask[:, 0, ...] > 1).float()
+        else:
+            # Set the value of mask where syn_mask > 1 to tumor_mask_index
+            tumor_index = torch.tensor(tumor_mask_index, dtype=mask.dtype, device=mask.device)
+            syn_mask_adapted[:, 0, ...] = torch.where(
+                syn_mask[:, 0, ...] > 1, tumor_index, syn_mask_adapted[:, 0, ...])
+
+        return syn_mask_adapted
+
     def _synthesize(self, image, label, difference=None):
         """
         Synthesize tumors for a batch of images and labels.
