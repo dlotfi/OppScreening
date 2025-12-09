@@ -24,11 +24,24 @@ class BalancedBatchSampler(Sampler[List[int]]):
         self.pos_fraction = float(pos_fraction)
         total = len(self.labels)
         self.num_batches = max(1, total // self.batch_size)
+        self.drop_last = (self.num_batches * self.batch_size < total)
         self.seed = int(seed)
         self.epoch = 0
 
         self.pos_indices = np.flatnonzero(self.labels == 1)
         self.neg_indices = np.flatnonzero(self.labels == 0)
+
+        # Compute class counts per batch with simple guards
+        pos_per = int(round(self.batch_size * self.pos_fraction))
+        pos_per = max(0, min(self.batch_size, pos_per))
+        neg_per = self.batch_size - pos_per
+        # If a class is entirely missing, fall back to the other class
+        if len(self.pos_indices) == 0:
+            pos_per, neg_per = 0, self.batch_size
+        if len(self.neg_indices) == 0:
+            pos_per, neg_per = self.batch_size, 0
+        self.pos_per_batch = pos_per
+        self.neg_per_batch = neg_per
 
     def set_epoch(self, epoch: int) -> None:
         self.epoch = int(epoch)
@@ -38,28 +51,18 @@ class BalancedBatchSampler(Sampler[List[int]]):
 
     def __iter__(self) -> Iterator[List[int]]:
         rng = np.random.default_rng(self.seed + self.epoch)
-        # Compute class counts per batch with simple guards
-        pos_per = int(round(self.batch_size * self.pos_fraction))
-        pos_per = max(0, min(self.batch_size, pos_per))
-        neg_per = self.batch_size - pos_per
-
-        # If a class is entirely missing, fall back to the other class
-        if len(self.pos_indices) == 0:
-            pos_per, neg_per = 0, self.batch_size
-        if len(self.neg_indices) == 0:
-            pos_per, neg_per = self.batch_size, 0
 
         for _ in range(self.num_batches):
             idxs: list[int] = []
 
-            if pos_per > 0:
-                replace_pos = len(self.pos_indices) < pos_per
-                pos_pick = rng.choice(self.pos_indices, size=pos_per, replace=replace_pos)
+            if self.pos_per_batch > 0:
+                replace_pos = len(self.pos_indices) < self.pos_per_batch
+                pos_pick = rng.choice(self.pos_indices, size=self.pos_per_batch, replace=replace_pos)
                 idxs.extend(pos_pick.tolist())
 
-            if neg_per > 0:
-                replace_neg = len(self.neg_indices) < neg_per
-                neg_pick = rng.choice(self.neg_indices, size=neg_per, replace=replace_neg)
+            if self.neg_per_batch > 0:
+                replace_neg = len(self.neg_indices) < self.neg_per_batch
+                neg_pick = rng.choice(self.neg_indices, size=self.neg_per_batch, replace=replace_neg)
                 idxs.extend(neg_pick.tolist())
 
             # Shuffle within the batch for randomness

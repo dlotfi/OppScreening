@@ -125,7 +125,15 @@ class PartitionedDataLoader(DataLoader, ABC):
             )
             logger.info(f"{self.__class__.__name__}:  Balanced sampling enabled "
                         f"(label_key='{label_key}', pos_fraction={pos_fraction}, "
-                        f"num_batches={batch_sampler.num_batches}).")
+                        f"num_batches={batch_sampler.num_batches}, "
+                        f"pos_per_batch={batch_sampler.pos_per_batch}, "
+                        f"dropping_last_batch={batch_sampler.drop_last}).")
+            if batch_sampler.pos_per_batch == 0:
+                logger.warning(f"{self.__class__.__name__}:  "
+                               "Balanced sampling will not sample any positive examples!")
+            if batch_sampler.neg_per_batch == 0:
+                logger.warning(f"{self.__class__.__name__}:  "
+                               "Balanced sampling will not sample any negative examples!")
 
         logger.info(f"{self.__class__.__name__}:  "
                     f"Number of samples: {len(dataset)}  "
