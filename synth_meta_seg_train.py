@@ -24,11 +24,17 @@ class SynthMetaSegTrainer(TumorGANTrainer, SegTrainer):
         cfg.model.Seg_Disc = deepcopy(cfg.model.Seg)
         super().__init__(cfg, keys=['Gen', 'Disc', 'Seg', 'Seg_Disc'], **kwargs)
         self.current_stage = "seg"
+        if self.cfg.train_gan is None:
+            self.logger.warning("No GAN training configuration specified, "
+                                "only segmentation model will be updated.")
 
     @classmethod
     def _build_train_loader(cls, cfg, logger, seed, device, debug):
         # create both train and meta-validation loaders
         seg_train_loader = super()._build_train_loader(cfg, logger, seed, device, debug)
+
+        if cfg.train_gan is None:
+            return {'seg': seg_train_loader}
 
         # Create GAN train loader for meta-validation
         gan_cfg = deepcopy(cfg)
@@ -48,23 +54,29 @@ class SynthMetaSegTrainer(TumorGANTrainer, SegTrainer):
 
     @classmethod
     def _build_optimizer(cls, cfg, model):
-        return {
+        optimizers = {
             'Seg': build_optimizer(cfg.train.optimizer, model['Seg'].parameters()),
-            'Gen': build_optimizer(cfg.train_gan.optimizer or cfg.train.optimizer,
-                                   model['Gen'].parameters()),
-            'Disc': build_optimizer(cfg.train_gan.optimizer or cfg.train.optimizer,
-                                    model['Disc'].parameters())
         }
+        if cfg.train_gan is not None:
+            gan_optimizer_cfg = cfg.train_gan.optimizer or cfg.train.optimizer
+            optimizers.update({
+                'Gen': build_optimizer(gan_optimizer_cfg, model['Gen'].parameters()),
+                'Disc': build_optimizer(gan_optimizer_cfg, model['Disc'].parameters())
+            })
+        return optimizers
 
     @classmethod
     def _build_scheduler(cls, cfg, optimizer):
-        return {
+        schedulers = {
             'Seg': build_scheduler(cfg.train.scheduler, optimizer['Seg'], cfg.train.max_epochs),
-            'Gen': build_scheduler(cfg.train_gan.scheduler or cfg.train.scheduler,
-                                   optimizer['Gen'], cfg.train.max_epochs),
-            'Disc': build_scheduler(cfg.train_gan.scheduler or cfg.train.scheduler,
-                                    optimizer['Disc'], cfg.train.max_epochs)
         }
+        if cfg.train_gan is not None:
+            gan_scheduler_cfg = cfg.train_gan.scheduler or cfg.train.scheduler
+            schedulers.update({
+                'Gen': build_scheduler(gan_scheduler_cfg, optimizer['Gen'], cfg.train.max_epochs),
+                'Disc': build_scheduler(gan_scheduler_cfg, optimizer['Disc'], cfg.train.max_epochs)
+            })
+        return schedulers
 
     @classmethod
     def _build_loss(cls, cfg):
@@ -93,6 +105,7 @@ class SynthMetaSegTrainer(TumorGANTrainer, SegTrainer):
         has_tumor = batch_data["label"].to(self.device, dtype=torch.bool)
 
         self.model["Seg"].train()
+        # TGAN handles putting 'Gen' model in eval mode during generation
 
         # Separate tumor and non-tumor images and masks
         x_tumor = image[has_tumor]
@@ -143,6 +156,8 @@ class SynthMetaSegTrainer(TumorGANTrainer, SegTrainer):
         return loss.item(), stats
 
     def _train_batch_gan(self, batch_data):
+        # TGAN handles putting 'Gen' and 'Disc' models in train/eval modes as needed
+        # 'Seg' model is not used and 'Seg_Disc' is always in eval mode
         return TumorGANTrainer._train_batch(self, batch_data)
 
     def _train_loader(self, pbar: str | bool = False):
@@ -190,10 +205,11 @@ class SynthMetaSegTrainer(TumorGANTrainer, SegTrainer):
             self.current_stage = "seg"
             self.train_epoch(epoch)
             # Stage 2: Generator/Discriminator Update
-            self.current_stage = "gan"
-            # Copy segmentation model to Seg_Disc for GAN stage
-            self.model['Seg_Disc'].load_state_dict(self.model['Seg'].state_dict())
-            self.train_epoch(epoch)
+            if self.cfg.train_gan is not None:
+                self.current_stage = "gan"
+                # Copy segmentation model to Seg_Disc for GAN stage
+                self.model['Seg_Disc'].load_state_dict(self.model['Seg'].state_dict())
+                self.train_epoch(epoch)
 
             self._step_scheduler(epoch)
             self.validate_epoch(epoch)
