@@ -145,6 +145,8 @@ class TGAN(nn.Module):
                 # Calculate Dice ACC of the generated tumors for monitoring
                 dices_acc = self._compute_dices_acc(seg_logits, fake_label)
 
+            # fake_label: organ 1, real tumor 2, fake tumor 3
+            # new_label: liver: 1, liver tumor: 2, pancreas: 3, pancreas tumor: 4, kidney: 5, kidney tumor: 6
             return fake_image, fake_label, new_image, new_label, dices_acc, proportions, qc_passed
 
         raise ValueError(f"Unsupported mode: {mode}")
@@ -153,31 +155,43 @@ class TGAN(nn.Module):
         """
         Combine synthetic tumor mask to real segmentation mask.
         Args:
-            syn_mask: Tensor of shape (B, 1, X, Y, Z), synthetic mask from TGAN
+            syn_mask: Tensor of shape (B, 1, X, Y, Z), synthetic mask from TGAN.
+                liver 1, liver tumor 2, pancreas 3, pancreas tumor 4, kidney 5, kidney tumor 6
             mask: Tensor of shape (B, C, X, Y, Z), real segmentation mask from data-loader (C=1 if not multi-label)
         Returns:
-            syn_mask_adapted: Tensor of shape (B, C, X, Y, Z), combined mask
+            syn_mask_adapted: Tensor of shape (B, C, X, Y, Z), combined mask with tumors added
         """
-        # Determine the tumor mask index
-        seg_mapping_tensor = torch.tensor(self.seg_mapping, device=mask.device)
-        # Identify tumor classes (2, 4, 6)
-        is_tumor_class = (seg_mapping_tensor == 2) | (seg_mapping_tensor == 4) | (seg_mapping_tensor == 6)
-        tumor_mask_indices = torch.where(is_tumor_class)[0]
-
-        # As tumor type is not specified in syn_mask, currently only support one tumor mask index
-        assert len(tumor_mask_indices) == 1, "Currently only one mask index for tumor is supported."
-        tumor_mask_index = tumor_mask_indices.item()
-
         syn_mask_adapted = mask.clone()
-        # syn_mask: organ 1, real tumor 2, fake tumor 3
-        if self.seg_multi_label:
-            # Replace tumor mask channel with syn_mask > 1
-            syn_mask_adapted[:, tumor_mask_index, ...] = (syn_mask[:, 0, ...] > 1).float()
-        else:
-            # Set the value of mask where syn_mask > 1 to tumor_mask_index
-            tumor_index = torch.tensor(tumor_mask_index, dtype=mask.dtype, device=mask.device)
-            syn_mask_adapted[:, 0, ...] = torch.where(
-                syn_mask[:, 0, ...] > 1, tumor_index, syn_mask_adapted[:, 0, ...])
+        seg_mapping_tensor = torch.tensor(self.seg_mapping, device=mask.device)
+
+        # Process each tumor type (2: liver tumor, 4: pancreas tumor, 6: kidney tumor)
+        for tumor_label in [2, 4, 6]:
+            # Find which channel(s) in the segmentation mask correspond to this tumor type
+            tumor_channel_indices = torch.where(seg_mapping_tensor == tumor_label)[0]
+
+            if len(tumor_channel_indices) == 0:
+                # This tumor type is not in the segmentation mapping, skip it
+                continue
+
+            # Currently only support one channel per tumor type
+            assert len(tumor_channel_indices) == 1, \
+                f"Currently only one channel per tumor type is supported. Found {len(tumor_channel_indices)} " + \
+                f"channels for tumor label {tumor_label}."
+
+            tumor_channel_idx = tumor_channel_indices.item()
+
+            # Create a mask for this specific tumor type from syn_mask
+            tumor_mask = (syn_mask[:, 0, ...] == tumor_label)
+
+            if self.seg_multi_label:
+                # For multi-label, set the corresponding channel to 1 where tumors are present
+                # Broadcasting will expand the scalar 1.0 to match the shape
+                syn_mask_adapted[:, tumor_channel_idx, ...] = torch.where(
+                    tumor_mask, 1, syn_mask_adapted[:, tumor_channel_idx, ...])
+            else:
+                # For single-channel, set the mask value to tumor_channel_idx where tumors are present
+                syn_mask_adapted[:, 0, ...] = torch.where(
+                    tumor_mask, tumor_channel_idx, syn_mask_adapted[:, 0, ...])
 
         return syn_mask_adapted
 
