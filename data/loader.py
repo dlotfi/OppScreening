@@ -13,22 +13,30 @@ from utils import get_rank, get_world_size, Config, is_main_process
 
 
 class PartitionedDataLoader(DataLoader, ABC):
-    def __init__(self, cfg, split_config, seed, logger, shuffle: bool, debug: bool):
+    def __init__(self, cfg, split, seed, logger, debug: bool):
         self.cfg = Config(cfg)
-        self.split_config = Config(split_config)
+        self.split_config = Config(self.cfg[split])
         self.logger = logger
         self.debug = debug
+        if self.split_config.split is None:
+            self.split_config.split = "TRAIN" if split == "train" else "TEST"
+            logger.warning(f"{self.__class__.__name__}: Data split has not been specified in the config, "
+                           f"the data split '{self.split_config.split}' has been selected for '{split}'!")
+        if self.split_config.shuffle is None:
+            self.split_config.shuffle = split.startswith("train")
+            if self.split_config.shuffle:
+                logger.warning(f"{self.__class__.__name__}: Enable shuffling data for '{split}', "
+                               f"although not specified explicitly in the config!")
         self.category_names = self._get_category_names()
-        # Get transforms from child class implementation
         data_list = self._read_data_list()
         data_stats = self._format_stats_for_log(data_list)
         if data_stats:
             logger.info(f"{self.__class__.__name__}:  {data_stats}")
         data_partition = self._get_data_partition_for_current_process(
-            data_list, shuffle, seed, False)
-        if split_config.batch_size is None:
-            split_config.batch_size = get_world_size()
-        batch_size = split_config.batch_size // get_world_size()
+            data_list, self.split_config.shuffle, seed, False)
+        if self.split_config.batch_size is None:
+            self.split_config.batch_size = get_world_size()
+        batch_size = self.split_config.batch_size // get_world_size()
         self.transforms = self._get_transforms()
         self.transforms = [t for t in self.transforms if t is not None]
         compose_transform = mt.Compose(
@@ -36,16 +44,16 @@ class PartitionedDataLoader(DataLoader, ABC):
             # log_stats=logger.name if debug else False,
             lazy=False  # make sure transforms are not applied lazily, as it causes issues
         )
-        if split_config.cache_data:
-            if isinstance(split_config.cache_data, float):
-                cache_rate = split_config.cache_data
-                cache_num_workers = split_config.num_workers
+        if self.split_config.cache_data:
+            if isinstance(self.split_config.cache_data, float):
+                cache_rate = self.split_config.cache_data
+                cache_num_workers = self.split_config.num_workers
                 smart_cache_num = None
             else:
-                cache_rate = split_config.cache_data.rate
-                cache_num_workers = split_config.cache_data.num_workers or split_config.num_workers
-                smart_cache_num = split_config.cache_data.smart_cache_num
-                replace_rate = split_config.cache_data.replace_rate or 0.1
+                cache_rate = self.split_config.cache_data.rate
+                cache_num_workers = self.split_config.cache_data.num_workers or self.split_config.num_workers
+                smart_cache_num = self.split_config.cache_data.smart_cache_num
+                replace_rate = self.split_config.cache_data.replace_rate or 0.1
                 num_init_workers = cache_num_workers // 2
                 num_replace_workers = cache_num_workers - num_init_workers
             if not smart_cache_num:
@@ -73,16 +81,16 @@ class PartitionedDataLoader(DataLoader, ABC):
                     num_init_workers=num_init_workers,
                     num_replace_workers=num_replace_workers,
                     seed=seed,
-                    shuffle=shuffle,
+                    shuffle=self.split_config.shuffle,
                     progress=is_main_process(),
                 )
-        elif split_config.persist_data:
-            if isinstance(split_config.persist_data, str):
-                cache_dir = os.path.join(cfg.dataset.data_dir, split_config.persist_data)
+        elif self.split_config.persist_data:
+            if isinstance(self.split_config.persist_data, str):
+                cache_dir = os.path.join(self.cfg.dataset.data_dir, self.split_config.persist_data)
                 compress_level = 0
             else:
-                cache_dir = os.path.join(cfg.dataset.data_dir, split_config.persist_data.dir)
-                compress_level = split_config.persist_data.compress_level
+                cache_dir = os.path.join(self.cfg.dataset.data_dir, self.split_config.persist_data.dir)
+                compress_level = self.split_config.persist_data.compress_level
             if not compress_level:
                 logger.info(f"{self.__class__.__name__}:  "
                             f"Persistent dataset (dir='{cache_dir}')")
@@ -107,8 +115,8 @@ class PartitionedDataLoader(DataLoader, ABC):
         batch_sampler = None
         sampler_cfg = self.split_config.sampler
         if sampler_cfg and sampler_cfg.type == "balanced":
-            label_key = sampler_cfg.label_key or "category"
-            pos_fraction = float(sampler_cfg.pos_fraction or 0.5)
+            label_key = sampler_cfg.label_key
+            pos_fraction = sampler_cfg.pos_fraction
             # Extract binary labels from the partition's raw items (pre-transform)
             labels = []
             for item in data_partition:
@@ -144,7 +152,7 @@ class PartitionedDataLoader(DataLoader, ABC):
             super().__init__(
                 dataset=dataset,
                 batch_sampler=batch_sampler,
-                num_workers=split_config.num_workers,
+                num_workers=self.split_config.num_workers,
                 pin_memory=True,
                 persistent_workers=True
             )
@@ -152,8 +160,8 @@ class PartitionedDataLoader(DataLoader, ABC):
             super().__init__(
                 dataset=dataset,
                 batch_size=batch_size,
-                shuffle=shuffle,
-                num_workers=split_config.num_workers,
+                shuffle=self.split_config.shuffle,
+                num_workers=self.split_config.num_workers,
                 pin_memory=True,
                 persistent_workers=True
             )
@@ -193,16 +201,12 @@ class PartitionedDataLoader(DataLoader, ABC):
 
 class GenericBaseDataLoader(PartitionedDataLoader, ABC):
     def __init__(self, cfg, logger, seed, debug, split):
-        self.split = split
-        self.eval_fold = cfg.eval.fold
-        split_config = cfg.train if split == "TRAIN" else cfg.eval
         super().__init__(
             cfg=cfg,
-            split_config=split_config,
+            split=split,
             data_list=self._read_data_list(),
             seed=seed,
             logger=logger,
-            shuffle=(split == "TRAIN"),
             debug=debug
         )
 
@@ -213,8 +217,8 @@ class GenericBaseDataLoader(PartitionedDataLoader, ABC):
         data_dir = self.cfg.dataset.data_dir
         metadata_path = self.cfg.dataset.metadata_path
         data_df = pd.read_csv(metadata_path)
-        data_df = data_df[data_df['fold'] != self.eval_fold] if self.split == "TRAIN" else \
-            data_df[data_df['fold'] == self.eval_fold]
+        if self.split_config.fold is not None:
+            data_df = data_df[data_df['fold'] in self.split_config.fold]
         data = [
             {
                 "image": os.path.join(data_dir, "image", image_info["filename"]),
@@ -226,8 +230,8 @@ class GenericBaseDataLoader(PartitionedDataLoader, ABC):
 
 
 class GenericTrainDataLoader(GenericBaseDataLoader):
-    def __init__(self, cfg, logger, seed, debug=False, split="TRAIN"):
-        super().__init__(cfg, logger, seed, debug, split)
+    def __init__(self, cfg, logger, seed, debug=False, split="train"):
+        super().__init__(cfg, logger, seed, debug, split=split)
 
     def _get_transforms(self):
         keys = ['image', 'label']
@@ -257,7 +261,7 @@ class GenericTrainDataLoader(GenericBaseDataLoader):
 
 
 class GenericEvalDataLoader(GenericBaseDataLoader):
-    def __init__(self, cfg, logger, debug=False, split="TEST"):
+    def __init__(self, cfg, logger, debug=False, split="eval"):
         super().__init__(cfg, logger, seed=0, debug=debug, split=split)
 
     def _get_transforms(self):

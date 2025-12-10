@@ -12,15 +12,12 @@ from data.loader import PartitionedDataLoader
 
 class TriALSBaseDataLoader(PartitionedDataLoader, ABC):
     def __init__(self, cfg, logger, seed, debug, keep_meta, split):
-        self.split = split
         self.keep_meta = keep_meta
-        split_config = cfg.train if split == "TRAIN" else cfg.eval
         super().__init__(
             cfg=cfg,
-            split_config=split_config,
+            split=split,
             seed=seed,
             logger=logger,
-            shuffle=(split == "TRAIN"),
             debug=debug
         )
 
@@ -44,7 +41,7 @@ class TriALSBaseDataLoader(PartitionedDataLoader, ABC):
 
         data = []
         for _, row in data_df.iterrows():
-            if self.split != row["Split"]:
+            if self.split_config.split != row["Split"]:
                 continue
             data_item = {
                 "image": f'{ct_dir}/{row["ExaminationNo"]}/{row["ExaminationNo"]}_{image_postfix}.nii.gz',
@@ -57,8 +54,8 @@ class TriALSBaseDataLoader(PartitionedDataLoader, ABC):
 
 
 class TriALSSegTrainDataLoader(TriALSBaseDataLoader):
-    def __init__(self, cfg, logger, seed, debug=False):
-        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split=cfg.train.split or "TRAIN")
+    def __init__(self, cfg, logger, seed, debug=False, split="train"):
+        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split=split)
 
     def _get_transforms(self):
         image_key = ['image']
@@ -137,8 +134,8 @@ class TriALSSegTrainDataLoader(TriALSBaseDataLoader):
 
 
 class TriALSSegEvalDataLoader(TriALSBaseDataLoader):
-    def __init__(self, cfg, logger, debug=False, keep_meta=False):
-        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=cfg.eval.split or "TEST")
+    def __init__(self, cfg, logger, debug=False, keep_meta=False, split="eval"):
+        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=split)
 
     def _get_transforms(self):
         image_key = ['image']
@@ -212,7 +209,6 @@ def test_TriALSDataLoader():
             "patch_fg_threshold": 0.001,
         },
         "eval": {
-            "split": "TEST",
             "num_workers": 0
         }
     }

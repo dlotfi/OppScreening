@@ -13,15 +13,12 @@ class MedicalDecathlonBaseDataLoader(PartitionedDataLoader, ABC):
     Base class for data loaders for Medical Segmentation Decathlon dataset (multi-class).
     """
     def __init__(self, cfg, logger, seed, debug, keep_meta, split):
-        self.split = split
         self.keep_meta = keep_meta
-        split_config = cfg.train if split == "TRAIN" else cfg.eval
         super().__init__(
             cfg=cfg,
-            split_config=split_config,
+            split=split,
             seed=seed,
             logger=logger,
-            shuffle=(split == "TRAIN"),
             debug=debug
         )
 
@@ -34,7 +31,8 @@ class MedicalDecathlonBaseDataLoader(PartitionedDataLoader, ABC):
     def _read_data_list(self):
         data_dir = self.cfg.dataset.data_dir
         metadata_path = self.cfg.dataset.metadata_path
-        data_list_key = ["training", "validation", "test"][["TRAIN", "VAL", "TEST"].index(self.split)]
+        data_list_key = ["training", "validation", "test"][
+            ["TRAIN", "VALIDATION", "TEST"].index(self.split_config.split)]
         data_list = load_decathlon_datalist(metadata_path, True, data_list_key, base_dir=data_dir)
 
         data = []
@@ -52,8 +50,8 @@ class MedicalDecathlonBaseDataLoader(PartitionedDataLoader, ABC):
 
 
 class MedicalDecathlonSegEvalDataLoader(MedicalDecathlonBaseDataLoader):
-    def __init__(self, cfg, logger, debug=False, keep_meta=False):
-        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=cfg.eval.split or "TEST")
+    def __init__(self, cfg, logger, debug=False, keep_meta=False, split="eval"):
+        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=split)
 
     def _get_transforms(self):
         image_key = ['image']

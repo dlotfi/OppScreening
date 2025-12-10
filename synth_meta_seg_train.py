@@ -5,6 +5,7 @@ from copy import deepcopy
 
 import torch
 
+from data import get_train_loader
 from engine import build_optimizer, build_scheduler, parse_args_and_launch
 from models import build_model
 from seg_train import SegTrainer
@@ -31,16 +32,11 @@ class SynthMetaSegTrainer(TumorGANTrainer, SegTrainer):
     @classmethod
     def _build_train_loader(cls, cfg, logger, seed, device, debug):
         # create both train and meta-validation loaders
-        seg_train_loader = super()._build_train_loader(cfg, logger, seed, device, debug)
-
+        seg_train_loader = get_train_loader(cfg, logger, seed, device, debug, split="train")
         if cfg.train_gan is None:
             return {'seg': seg_train_loader}
-
         # Create GAN train loader for meta-validation
-        gan_cfg = deepcopy(cfg)
-        gan_cfg.train = gan_cfg.train_gan
-        gan_train_loader = super()._build_train_loader(gan_cfg, logger, seed, device, debug)
-
+        gan_train_loader = get_train_loader(cfg, logger, seed, device, debug, split="train_gan")
         return {'seg': seg_train_loader, 'gan': gan_train_loader}
 
     @classmethod
@@ -99,6 +95,42 @@ class SynthMetaSegTrainer(TumorGANTrainer, SegTrainer):
         else:  # self.current_stage == "gan"
             return self._train_batch_gan(batch_data)
 
+    def _save_batch_debug(self, x_orig: torch.Tensor, x_syn: torch.Tensor, y_syn: torch.Tensor, qc_passed=None):
+        """
+        Save original and synthetic images and tumor masks for debugging.
+
+        Args:
+            x_orig: Original images of shape (b, 1, ...)
+            x_syn: Synthetic images of shape (b, 1, ...)
+            y_syn: Synthetic masks of shape (b, num_classes, ...)
+        """
+        import nibabel as nib
+        import os
+        from utils import is_main_process
+
+        if not is_main_process():
+            return
+
+        self.batch_id = self.batch_id + 1 if hasattr(self, 'batch_id') else 0
+        debug_dir = os.path.join(self.cfg.run_dir, 'synthetic_debug', f'batch_{self.batch_id}')
+        os.makedirs(debug_dir, exist_ok=True)
+        tumor_channel = 18  # Assuming channel 18 corresponds to pancreas tumor class
+
+        for i in range(x_syn.size(0)):
+            passed = '_failed' if qc_passed is not None and not qc_passed[i] else ''
+            # Save original image
+            img_data = x_orig[i, 0].cpu().numpy()
+            img_nifti = nib.Nifti1Image(img_data, affine=torch.eye(4).numpy())
+            nib.save(img_nifti, os.path.join(debug_dir, f'x_orig_{i}.nii.gz'))
+            # Save synthetic tumor image
+            img_data = x_syn[i, 0].cpu().numpy()
+            img_nifti = nib.Nifti1Image(img_data, affine=torch.eye(4).numpy())
+            nib.save(img_nifti, os.path.join(debug_dir, f'x_syn_{i}{passed}.nii.gz'))
+            # Save synthetic tumor mask
+            mask_data = y_syn[i, tumor_channel].cpu().numpy()
+            mask_nifti = nib.Nifti1Image(mask_data, affine=torch.eye(4).numpy())
+            nib.save(mask_nifti, os.path.join(debug_dir, f'y_syn_{i}{passed}.nii.gz'))
+
     def _train_batch_seg(self, batch_data):
         image = batch_data["image"].to(self.device)
         mask = batch_data["mask"].to(self.device)
@@ -129,12 +161,17 @@ class SynthMetaSegTrainer(TumorGANTrainer, SegTrainer):
             proportion = proportions.mean().item()
             qc_keep_rate = qc_passed.float().mean().item()
 
+            # self._save_batch_debug(x_no_tumor, x_syn, y_syn, qc_passed)
+
         # Construct mixed batch
         x_mix = torch.cat([x_tumor, x_syn], dim=0)
         y_mix = torch.cat([y_tumor, y_syn], dim=0)
 
         if self.cfg.train.mixup:
             x_mix, y_mix = mixup([x_mix, y_mix])
+
+        # x_mix_orig = torch.cat([x_tumor, x_no_tumor], dim=0)
+        # self._save_batch_debug(x_mix_orig, x_mix, y_mix)
 
         # Segmentation update
         self.optimizer["Seg"].zero_grad(set_to_none=True)
@@ -194,6 +231,14 @@ class SynthMetaSegTrainer(TumorGANTrainer, SegTrainer):
         for k, v in self._get_stats_to_write(stats_list):
             self.writer.add_scalar(f"train-{stage}/{k}", v, current_step)
 
+    def _update_seg_disc_model(self):
+        update_method = self.cfg.train.seg_disc_update
+        if update_method == 'copy':
+            # Copy segmentation model to Seg_Disc for GAN stage
+            self.model['Seg_Disc'].load_state_dict(self.model['Seg'].state_dict())
+        else:
+            raise ValueError(f"Unknown Seg_Disc update method: {update_method}")
+
     def train(self):
         if not self.from_scratch:
             self._initial_evaluation()
@@ -204,11 +249,12 @@ class SynthMetaSegTrainer(TumorGANTrainer, SegTrainer):
             # Stage 1: Segmentation Update
             self.current_stage = "seg"
             self.train_epoch(epoch)
+            # Update Seg_Disc model if specified
+            if self.cfg.train.seg_disc_update:
+                self._update_seg_disc_model()
             # Stage 2: Generator/Discriminator Update
             if self.cfg.train_gan is not None:
                 self.current_stage = "gan"
-                # Copy segmentation model to Seg_Disc for GAN stage
-                self.model['Seg_Disc'].load_state_dict(self.model['Seg'].state_dict())
                 self.train_epoch(epoch)
 
             self._step_scheduler(epoch)

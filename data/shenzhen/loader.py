@@ -20,15 +20,12 @@ class ShenzhenBaseDataLoader(PartitionedDataLoader, ABC):
     In this class and all its subclasses, the masks are assumed to be binary and aligned with the image.
     """
     def __init__(self, cfg, logger, seed, debug, keep_meta, split):
-        self.split = split
         self.keep_meta = keep_meta
-        split_config = cfg.train if split == "TRAIN" else cfg.eval
         super().__init__(
             cfg=cfg,
-            split_config=split_config,
+            split=split,
             seed=seed,
             logger=logger,
-            shuffle=(split == "TRAIN"),
             debug=debug
         )
 
@@ -51,7 +48,7 @@ class ShenzhenBaseDataLoader(PartitionedDataLoader, ABC):
 
         data = []
         for _, row in data_df.iterrows():
-            if self.split != row["Split"]:
+            if self.split_config.split != row["Split"]:
                 continue
             if isinstance(image_postfix, list):
                 image_path = [f'{ct_dir}/{row["ExaminationNo"]}{p}.nii.gz' for p in image_postfix]
@@ -80,8 +77,8 @@ class ShenzhenBaseDataLoader(PartitionedDataLoader, ABC):
 
 
 class ShenzhenSegEvalDataLoader(ShenzhenBaseDataLoader):
-    def __init__(self, cfg, logger, debug=False, keep_meta=False):
-        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=cfg.eval.split or "TEST")
+    def __init__(self, cfg, logger, debug=False, keep_meta=False, split="eval"):
+        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=split)
 
     def _get_transforms(self):
         image_key = ['image']
@@ -127,8 +124,8 @@ class ShenzhenSegEvalDataLoader(ShenzhenBaseDataLoader):
 
 
 class ShenzhenSegTrainDataLoader(ShenzhenBaseDataLoader):
-    def __init__(self, cfg, logger, seed, debug=False):
-        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split=cfg.train.split or "TRAIN")
+    def __init__(self, cfg, logger, seed, debug=False, split="train"):
+        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split=split)
 
     def _get_transforms(self):
         image_key = ['image']

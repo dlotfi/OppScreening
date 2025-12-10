@@ -17,18 +17,15 @@ class PanTSBaseDataLoader(PartitionedDataLoader, ABC):
     In this class and all its subclasses, the masks are assumed to be binary and aligned with the image.
     """
     def __init__(self, cfg, logger, seed, debug, keep_meta, split):
-        self.split = split
         self.keep_meta = keep_meta
-        split_config = cfg.train if split == "TRAIN" else cfg.eval
         self.num_crop_rois = len(cfg.preprocess.crop_roi_name) \
             if isinstance(cfg.preprocess.crop_roi_name, list) \
             else 1 if cfg.preprocess.crop_roi_name else 0
         super().__init__(
             cfg=cfg,
-            split_config=split_config,
+            split=split,
             seed=seed,
             logger=logger,
-            shuffle=(split == "TRAIN"),
             debug=debug
         )
 
@@ -50,7 +47,7 @@ class PanTSBaseDataLoader(PartitionedDataLoader, ABC):
 
         data = []
         for _, row in data_df.iterrows():
-            if self.split != row["split"]:
+            if self.split_config.split != row["split"]:
                 continue
             image_path = f'{data_dir}/Image{split_prefix(row)}/{row["PanTS ID"]}/ct.nii.gz'
             roi_path = [f'{data_dir}/Label{split_prefix(row)}/{row["PanTS ID"]}/segmentations/{roi_name}.nii.gz'
@@ -82,8 +79,8 @@ class PanTSBaseDataLoader(PartitionedDataLoader, ABC):
 
 
 class PanTSSegEvalDataLoader(PanTSBaseDataLoader):
-    def __init__(self, cfg, logger, debug=False, keep_meta=False):
-        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=cfg.eval.split or "TEST")
+    def __init__(self, cfg, logger, debug=False, keep_meta=False, split="eval"):
+        super().__init__(cfg, logger, seed=0, debug=debug, keep_meta=keep_meta, split=split)
 
     def _get_transforms(self):
         image_key = ['image']
@@ -134,8 +131,8 @@ class PanTSSegEvalDataLoader(PanTSBaseDataLoader):
 
 
 class PanTSSegTrainDataLoader(PanTSBaseDataLoader):
-    def __init__(self, cfg, logger, seed, debug=False):
-        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split=cfg.train.split or "TRAIN")
+    def __init__(self, cfg, logger, seed, debug=False, split="train"):
+        super().__init__(cfg, logger, seed=seed, debug=debug, keep_meta=False, split=split)
 
     def _get_transforms(self):
         image_key = ['image']
