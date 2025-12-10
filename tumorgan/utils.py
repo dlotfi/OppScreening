@@ -79,6 +79,7 @@ def get_predefined_texture(mask_shape, sigma_a, sigma_b):
 
 # Step 1: Random select (numbers) location for tumor.
 def random_select(mask_scan):
+    # Now, mask_scan contain: 0 background, 1 organ, 2 real tumor. Get organ_mask
     organ_mask = mask_scan.copy()
     organ_mask[mask_scan != 1] = 0
 
@@ -349,6 +350,7 @@ def get_tumor(volume_scan, mask_scan, tumor_type, texture, num_tumor=None, diffe
     sigma = np.random.uniform(1, 2)
 
     if difference is None:
+        print("Using random difference for tumor synthesis.")
         difference = torch.rand(1)
         difference = 0.5 * difference + 0.2  # difference from 0.2~0.7
 
@@ -380,6 +382,22 @@ def get_tumor(volume_scan, mask_scan, tumor_type, texture, num_tumor=None, diffe
 
 
 def synthesize_tumor(volume_scan, mask_scan, tumor_type, texture, num_tumor=None, difference=None):
+    """
+    Synthesize tumor on the given organ volume and mask.
+    Args:
+        volume_scan (torch.Tensor): The original ct volume of shape (X, Y, Z)
+        mask_scan (torch.Tensor): The original mask volume of shape (X, Y, Z)
+            3-class labels: organ 1, tumor 2
+        tumor_type (str): The type of tumor to generate ('tiny', 'small', 'medium', 'large', 'mix').
+        texture (numpy.ndarray): The texture to use for tumor synthesis.
+        num_tumor (int, optional): The number of tumors to generate. If None, a random number will be chosen.
+        difference (torch.Tensor, optional): The intensity difference for tumor synthesis of shape (X, Y, Z).
+            If None, a random value will be used
+    Returns:
+        volume_scan (torch.Tensor): The modified ct volume of shape (X, Y, Z) with synthesized tumors
+        mask_scan (torch.Tensor): The modified mask volume of shape (X, Y, Z) with synthesized tumor labels added (fake tumor: 3)
+    """
+
     mask_scan_numpy = mask_scan.data.cpu().numpy()
 
     # For online generation !!!
@@ -425,3 +443,37 @@ def vol_gaussian_blur(vol, ks=7, blur_sigma=1):
     #     vol = F.conv1d(vol.reshape(-1, 1, vol.size(2)), k1d, padding=ks // 2).view(*vol.shape)
     #     vol = vol.permute(2, 0, 1)
     return vol
+
+
+def compute_dice_loss(pred, target):
+    """
+    Compute DICE loss.
+    Args:
+        pred: Predicted probabilities, shape (B, 1, X, Y, Z)
+        target: Binary target mask, shape (B, 1, X, Y, Z)
+    Returns:
+        DICE loss (1 - DICE coefficient)
+    """
+    smooth = 1e-6
+    pred_flat = pred.flatten(1)
+    target_flat = target.flatten(1)
+
+    intersection = (pred_flat * target_flat).sum(dim=1)
+    union = pred_flat.sum(dim=1) + target_flat.sum(dim=1)
+
+    dice = (2.0 * intersection + smooth) / (union + smooth)
+    return 1 - dice.mean()
+
+
+def compute_bce_loss(pred, target):
+    """
+    Compute Binary Cross-Entropy loss.
+    Args:
+        pred: Predicted probabilities, shape (B, 1, X, Y, Z)
+        target: Binary target mask, shape (B, 1, X, Y, Z)
+    Returns:
+        BCE loss
+    """
+    pred = pred.clamp(min=1e-6, max=1 - 1e-6)
+    bce = -(target * torch.log(pred) + (1 - target) * torch.log(1 - pred))
+    return bce.mean()

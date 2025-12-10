@@ -23,6 +23,9 @@ class SynthMetaSegTrainer(TumorGANTrainer, SegTrainer):
     """
     def __init__(self, cfg, **kwargs):
         cfg.model.Seg_Disc = deepcopy(cfg.model.Seg)
+        if cfg.train_gan is not None:
+            cfg.train.seg_disc_loss = cfg.train_gan.seg_disc_loss
+            cfg.train.lambda_cls_disc = cfg.train_gan.lambda_cls_disc
         super().__init__(cfg, keys=['Gen', 'Disc', 'Seg', 'Seg_Disc'], **kwargs)
         self.current_stage = "seg"
         if self.cfg.train_gan is None:
@@ -56,8 +59,8 @@ class SynthMetaSegTrainer(TumorGANTrainer, SegTrainer):
         if cfg.train_gan is not None:
             gan_optimizer_cfg = cfg.train_gan.optimizer or cfg.train.optimizer
             optimizers.update({
-                'Gen': build_optimizer(gan_optimizer_cfg, model['Gen'].parameters()),
-                'Disc': build_optimizer(gan_optimizer_cfg, model['Disc'].parameters())
+                'Gen': build_optimizer(gan_optimizer_cfg.Gen or gan_optimizer_cfg, model['Gen'].parameters()),
+                'Disc': build_optimizer(gan_optimizer_cfg.Disc or gan_optimizer_cfg, model['Disc'].parameters())
             })
         return optimizers
 

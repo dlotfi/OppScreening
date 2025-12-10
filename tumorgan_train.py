@@ -17,7 +17,7 @@ class TumorGANTrainer(DefaultTrainer):
         assert len(self.cfg.model.Gen.organs) == self.cfg.model.Gen.num_classes, \
             "The number of generator's output channels must match the number of target organs."
         self.tgan = TGAN(
-            cfg,
+            cfg=self.cfg,
             netG=self.model['Gen'],
             netD=self.model['Disc'],
             netSeg=self.model['Seg_Disc'],
@@ -27,6 +27,7 @@ class TumorGANTrainer(DefaultTrainer):
             seg_multi_label=self.cfg.model.Seg_Disc.multi_label,
             gen_organs=self.cfg.model.Gen.organs,
             qc_threshold=self.cfg.train.qc_threshold or 0.7,
+            seg_disc_loss=self.cfg.train.seg_disc_loss or 'L1'
         ).to(self.device)
         self.lambda_cls_disc = self.cfg.train.lambda_cls_disc or 0.1
 
@@ -41,8 +42,8 @@ class TumorGANTrainer(DefaultTrainer):
     @classmethod
     def _build_optimizer(cls, cfg, model):
         return {
-            'Gen': build_optimizer(cfg.train.optimizer, model['Gen'].parameters()),
-            'Disc': build_optimizer(cfg.train.optimizer, model['Disc'].parameters())
+            'Gen': build_optimizer(cfg.train.optimizer.Gen or cfg.train.optimizer, model['Gen'].parameters()),
+            'Disc': build_optimizer(cfg.train.optimizer.Disc or cfg.train.optimizer, model['Disc'].parameters())
         }
 
     @classmethod

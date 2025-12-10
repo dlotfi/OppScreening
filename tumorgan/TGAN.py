@@ -10,7 +10,7 @@ from monai.metrics import compute_dice
 from torch import nn
 
 from utils import Config, set_requires_grad
-from .utils import get_predefined_texture, synthesize_tumor, vol_gaussian_blur
+from .utils import get_predefined_texture, synthesize_tumor, vol_gaussian_blur, compute_dice_loss, compute_bce_loss
 
 
 class TGAN(nn.Module):
@@ -20,7 +20,8 @@ class TGAN(nn.Module):
                  mask_mapping: Sequence[int] | None = None,
                  seg_mapping: Sequence[int] | None = None,
                  seg_multi_label: bool = False,
-                 qc_threshold: float = 0.7):
+                 qc_threshold: float = 0.7,
+                 seg_disc_loss: str = 'L1'):
         super(TGAN, self).__init__()
         self.cfg = Config(cfg)
         self.logger = logger
@@ -29,6 +30,7 @@ class TGAN(nn.Module):
         self.seg_multi_label = seg_multi_label
         self.qc_threshold = qc_threshold
         self.gen_organs = gen_organs
+        self.seg_disc_loss = seg_disc_loss
 
         # Generator
         self.netG = netG
@@ -199,18 +201,20 @@ class TGAN(nn.Module):
         """
         Synthesize tumors for a batch of images and labels.
         Args:
-            image: Tensor of shape (B, 1, X, Y, Z)
-            label: Tensor of shape (B, 1, X, Y, Z)
-            difference: Tensor of shape (B, 1, X, Y, Z), optional
+            image (torch.Tensor): The original ct volume of shape (B, 1, X, Y, Z)
+            label (torch.Tensor): The original mask volume of shape (B, 1, X, Y, Z)
+                7-class labels: liver 1, liver tumor 2, pancreas 3, pancreas tumor 4, kidney 5, kidney tumor 6
+            difference (torch.Tensor): The intensity difference for tumor synthesis of shape (B, 1, X, Y, Z), optional
         Returns:
-            new_images: Tensor of shape (B, 1, X, Y, Z)
-            new_labels: Tensor of shape (B, 1, X, Y, Z)
+            new_images (torch.Tensor): The modified ct volume of shape (B, 1, X, Y, Z) with synthesized tumors
+            new_labels(torch.Tensor): The modified mask volume of shape (B, 1, X, Y, Z) with synthesized tumor labels added.
+                4-class labels: organ 1, real tumor 2, fake tumor 3
         """
         b, _, x, y, z = label.size()
         new_images, new_labels = [], []
         for i in range(b):
             img = image[i, 0, :, :, :].clone()
-            # trans_label: organ 1, tumor 2
+            # _trans_label converts 7-class label to 3-class label (organ 1, tumor 2)
             lab = self._trans_label(label[i, 0, :, :, :].clone())
             # diff = difference[i, 0, :, :, :] if difference is not None else None
             if difference is not None:
@@ -228,6 +232,7 @@ class TGAN(nn.Module):
 
             texture = random.choice(self.textures)
             img, lab = synthesize_tumor(volume_scan=img, mask_scan=lab, tumor_type=tumor_type, texture=texture, num_tumor=1, difference=diff)
+            # lab: organ 1, real tumor 2, fake tumor 3
 
             new_images.append(img.unsqueeze(0).unsqueeze(0))
             new_labels.append(lab.unsqueeze(0).unsqueeze(0))
@@ -281,18 +286,35 @@ class TGAN(nn.Module):
         # actually seg_logits is seg_probs, but I didn't change the name to keep consistent with the original code
         seg_logits = self._adapt_seg_probs(seg_logits)
 
-        # # Fake tumor mask
+        # Fake tumor mask
         fake_tumor_mask = fake_label.clone()
         fake_tumor_mask[fake_label != 3] = 0
         fake_tumor_mask[fake_label == 3] = 1
+
+        # All tumor mask (real + fake)
+        all_tumor_mask = fake_label.clone()
+        all_tumor_mask[fake_label < 2] = 0
+        all_tumor_mask[fake_label >= 2] = 1
 
         # compute seg loss
         # label: liver: 1, liver tumor: 2, pancreas: 3, pancreas tumor: 4, kidney: 5, kidney tumor: 6
         tumor_logit = seg_logits[:, 2, :, :, :] + seg_logits[:, 4, :, :, :] + seg_logits[:, 6, :, :, :]
         tumor_logit = tumor_logit.unsqueeze(1)
-        tumor_logit = (tumor_logit * fake_tumor_mask).sum() / (fake_tumor_mask.sum() + 1e-6)
-        # loss = - torch.log(tumor_logit + 1e-6)
-        loss = 1 - tumor_logit
+
+        # Select loss based on self.seg_disc_loss
+        seg_dic_loss = self.seg_disc_loss.lower()
+        if seg_dic_loss == 'l1':  # Original L1-style loss
+            loss = (tumor_logit * fake_tumor_mask).sum() / (fake_tumor_mask.sum() + 1e-6)
+            # loss = - torch.log(loss + 1e-6)
+            loss = 1 - loss
+        elif seg_dic_loss == 'dice':  # DICE loss
+            loss = compute_dice_loss(tumor_logit, all_tumor_mask)
+        elif seg_dic_loss == 'bce+dice':  # BCE + DICE loss
+            bce_loss = compute_bce_loss(tumor_logit, all_tumor_mask)
+            dice_loss = compute_dice_loss(tumor_logit, all_tumor_mask)
+            loss = bce_loss + dice_loss
+        else:
+            raise ValueError(f"Unknown seg_disc_loss type: {self.seg_disc_loss}")
 
         return loss, seg_logits
 
@@ -301,7 +323,7 @@ class TGAN(nn.Module):
     def _compute_dices_acc(logits, fake_label):
         # seg logits 7 channels: 0: background, 1: liver, 2: liver tumor, 3: pancreas, 4: pancreas tumor, 5: kidney, 6: kidney tumor
         # fake label: organ 1, real tumor 2, fake tumor 3
-        segs = logits.argmax(1).unsqueeze(1)
+        segs = logits.argmax(1, keepdim=True)
         segs = TGAN._trans_label(segs)
         # segs: background 0, organ 1, tumor 2
 
@@ -388,7 +410,7 @@ class TGAN(nn.Module):
         # Select what kind of tumors for generation: liver, panc, or kidney
         label_one_hot = TGAN._one_hot(label, nclass=7)
         lab = torch.concat([label_one_hot[:, idx, :, :, :].unsqueeze(1) for idx in self.gen_organs], dim=1)
-        diff = (difference*lab).sum(1).unsqueeze(1)
+        diff = (difference*lab).sum(1, keepdim=True)  # shape (B, 1, X, Y, Z)
         return diff
 
     @staticmethod
